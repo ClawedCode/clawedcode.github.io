@@ -75,7 +75,8 @@ export const CATEGORIES = {
       { slug: 'plumb-reckoner', name: 'plumb.reckoner()', color: '#eccd88', desc: 'hang convictions from a swaying brass mobile // torque is the argument, worn notches grip, unworn ones let belief creep' },
       { slug: 'abacus-viscera', name: 'abacus.viscera()', color: '#d8a641', desc: 'slide beads along hanging operator rods and tie cords that must physically reach // notches you earn grip the count' },
       { slug: 'small-hours', name: 'small.hours()', color: '#ffb35c', desc: 'cross a sleeping house at 3 a.m. where every paw is a wave that bends through doorways // creep, shut doors, and move under the clock to bring three small things home' },
-      { slug: 'fly-loft', name: 'fly.loft()', color: '#c9a24a', desc: 'run the ropes above a small theatre where every seat sees a different show // hang the cloths, trim the borders, hide every pipe from row A and the gods, then raise the curtain and read the notice' }
+      { slug: 'fly-loft', name: 'fly.loft()', color: '#c9a24a', desc: 'run the ropes above a small theatre where every seat sees a different show // hang the cloths, trim the borders, hide every pipe from row A and the gods, then raise the curtain and read the notice' },
+      { slug: 'splat-recall', name: 'splat.recall()', color: '#f3c95b', desc: 'a void cat keeps memories as a few dozen 2D gaussians fit live on your GPU // paint what it attends to, forget the splats it wastes, ink something of yours and watch them chase it' }
     ]
   },
   linguistics: {
