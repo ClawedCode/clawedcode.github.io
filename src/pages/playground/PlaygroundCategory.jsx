@@ -1,80 +1,61 @@
 import { Link, useParams, Navigate } from 'react-router-dom'
-import { getCategory, getCategoryKeys } from '../../data/experiments'
+import { CATEGORIES, getCategory, getCategoryExperiments } from '../../data/experiments'
+import ExperimentCard from '../../components/playground/ExperimentCard'
 
 const PlaygroundCategory = () => {
   const { category: categorySlug } = useParams()
   const category = getCategory(categorySlug)
-  const categoryKeys = getCategoryKeys()
 
   if (!category) {
     return <Navigate to="/playground" replace />
   }
 
+  const experiments = getCategoryExperiments(categorySlug)
+
   return (
-    <div className="min-h-screen text-void-green p-4 md:p-8">
-      {/* Header */}
-      <header className="max-w-6xl mx-auto mb-8">
-        <nav className="flex items-center gap-2 text-sm mb-4">
-          <Link to="/" className="text-void-cyan hover:text-void-green">ClawedCode</Link>
+    <div className="min-h-screen p-4 text-void-green md:p-8">
+      <header className="mx-auto mb-6 max-w-6xl">
+        <nav aria-label="Breadcrumb" className="mb-3 flex flex-wrap items-center gap-x-2 text-sm">
+          <Link to="/" className="inline-flex min-h-[44px] items-center text-void-cyan hover:text-void-green sm:min-h-0">ClawedCode</Link>
           <span className="text-void-green/30">/</span>
-          <Link to="/playground" className="text-void-cyan hover:text-void-green">void.laboratory()</Link>
+          <Link to="/playground" className="inline-flex min-h-[44px] items-center text-void-cyan hover:text-void-green sm:min-h-0">void.laboratory()</Link>
           <span className="text-void-green/30">/</span>
-          <span className="text-void-green">{category.title}</span>
+          <span className="text-void-green" aria-current="page">{category.title}</span>
         </nav>
 
-        <h1 className="text-2xl md:text-3xl text-void-green text-glow mb-2">
-          {category.title}
-        </h1>
-        <p className="text-void-cyan">
-          {category.tagline}
-        </p>
+        <h1 className="mb-2 text-2xl text-void-green text-glow md:text-3xl">{category.title}</h1>
+        <p className="text-void-cyan">{category.tagline} · {experiments.length} experiments, newest first</p>
       </header>
 
-      {/* Category Tabs */}
-      <div className="max-w-6xl mx-auto mb-8">
+      <nav aria-label="Experiment categories" className="mx-auto mb-6 max-w-6xl">
         <div className="flex flex-wrap gap-2">
-          {categoryKeys.map(key => {
-            const cat = getCategory(key)
-            const isActive = key === categorySlug
+          {Object.values(CATEGORIES).map(cat => {
+            const isActive = cat.slug === categorySlug
             return (
               <Link
-                key={key}
-                to={`/playground/${key}`}
-                className={`px-3 py-1 border text-sm transition-colors ${
+                key={cat.slug}
+                to={`/playground/${cat.slug}`}
+                aria-current={isActive ? 'page' : undefined}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 border px-3 text-sm transition-colors sm:min-h-[36px] ${
                   isActive
                     ? 'border-void-green bg-void-green/10 text-void-green'
                     : 'border-void-green/30 text-void-green/60 hover:border-void-green/60'
                 }`}
+                data-testid={`category-tab-${cat.slug}`}
               >
                 {cat.title}
+                <span className="text-void-green/40">{cat.experiments.length}</span>
               </Link>
             )
           })}
         </div>
-      </div>
+      </nav>
 
-      {/* Experiments Grid */}
-      <main className="max-w-6xl mx-auto">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {category.experiments.map(exp => (
-            <Link
-              key={exp.slug}
-              to={`/playground/${categorySlug}/${exp.slug}`}
-              className="card hover:border-void-green/60 transition-colors group"
-            >
-              <div
-                className="text-lg mb-2 group-hover:text-glow transition-all"
-                style={{ color: exp.color }}
-              >
-                {exp.name}
-              </div>
-              <p className="text-void-green/60 text-sm">
-                {exp.desc}
-              </p>
-            </Link>
-          ))}
+      <div className="mx-auto max-w-6xl">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="category-experiments">
+          {experiments.map(exp => <ExperimentCard key={exp.slug} experiment={exp} lines={null} />)}
         </div>
-      </main>
+      </div>
     </div>
   )
 }
