@@ -13,8 +13,9 @@ const ContentCard = ({ item, type, onClick, suspended = false }) => {
     : item.text
 
   const tweetUrl = `https://x.com/ClawedCode/status/${item.id}`
+  const isImage = type === 'report' && item.png === true
   const contentPath = type === 'report'
-    ? `/reports/${item.id}.html`
+    ? `/reports/${item.id}.${isImage ? 'png' : 'html'}`
     : `/mind/${item.id}/index.html`
 
   const viewPath = type === 'report'
@@ -25,6 +26,7 @@ const ContentCard = ({ item, type, onClick, suspended = false }) => {
     <div className="card border-glow hover:border-void-cyan transition-colors" data-testid={`content-card-${item.id}`}>
       <IframeThumbnail
         src={contentPath}
+        isImage={isImage}
         width={item.dimensions?.width || 1080}
         height={item.dimensions?.height || 1350}
         maxWidth={208}

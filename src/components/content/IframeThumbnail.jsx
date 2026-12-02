@@ -1,13 +1,11 @@
 import { useRef, useState, useEffect } from 'react'
 
-const IframeThumbnail = ({ src, width, height, maxWidth, maxHeight, suspended = false }) => {
+const IframeThumbnail = ({ src, width, height, maxWidth, maxHeight, suspended = false, isImage = false }) => {
   const containerRef = useRef(null)
   const [isVisible, setIsVisible] = useState(false)
   const [hasError, setHasError] = useState(false)
 
   const scale = Math.min(maxWidth / width, maxHeight / height, 1)
-  const scaledWidth = width * scale
-  const scaledHeight = height * scale
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -37,7 +35,15 @@ const IframeThumbnail = ({ src, width, height, maxWidth, maxHeight, suspended = 
       }}
       data-testid="iframe-thumbnail"
     >
-      {isVisible && !hasError && !suspended && (
+      {isVisible && !hasError && isImage && (
+        <img
+          src={src}
+          alt="Field report preview"
+          className="w-full h-full object-contain"
+          onError={() => setHasError(true)}
+        />
+      )}
+      {isVisible && !hasError && !suspended && !isImage && (
         <iframe
           src={src}
           title="Content preview"

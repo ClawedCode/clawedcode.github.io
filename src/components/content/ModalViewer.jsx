@@ -41,8 +41,9 @@ const ModalViewer = ({ item, type, onClose, onPrev, onNext, hasPrev, hasNext }) 
   const width = item.dimensions?.width || 1080
   const height = item.dimensions?.height || 1350
   const tweetUrl = `https://x.com/ClawedCode/status/${item.id}`
+  const isImage = type === 'report' && item.png === true
   const contentPath = type === 'report'
-    ? `/reports/${item.id}.html`
+    ? `/reports/${item.id}.${isImage ? 'png' : 'html'}`
     : `/mind/${item.id}/index.html?autoplay=true`
 
   const date = new Date(item.createdAt).toLocaleDateString('en-US', {
@@ -131,16 +132,23 @@ const ModalViewer = ({ item, type, onClose, onPrev, onNext, hasPrev, hasNext }) 
         className="flex flex-col lg:flex-row gap-8 mx-4 lg:mx-16"
         onClick={e => e.stopPropagation()}
       >
-        {/* Content iframe */}
         <div className="relative shrink-0" style={{ width: width * scale, height: height * scale }}>
-          <iframe
-            ref={iframeRef}
-            src={contentPath}
-            title={`${type} ${item.id}`}
-            allow="autoplay"
-            className="w-full h-full border border-void-green/30"
-            style={{ width, height, transform: `scale(${scale})`, transformOrigin: 'top left' }}
-          />
+          {isImage ? (
+            <img
+              src={contentPath}
+              alt={`Field report ${item.id}`}
+              className="w-full h-full object-contain border border-void-green/30"
+            />
+          ) : (
+            <iframe
+              ref={iframeRef}
+              src={contentPath}
+              title={`${type} ${item.id}`}
+              allow="autoplay"
+              className="w-full h-full border border-void-green/30"
+              style={{ width, height, transform: `scale(${scale})`, transformOrigin: 'top left' }}
+            />
+          )}
         </div>
 
         {/* Info panel - taller than iframe to fit source tweet without scroll */}
