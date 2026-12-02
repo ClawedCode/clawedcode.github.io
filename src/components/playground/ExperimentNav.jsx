@@ -1,90 +1,136 @@
 import { useState, useRef, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { CATEGORIES } from '../../data/experiments'
+import { CATEGORIES, getCategoryExperiments, getAdjacentExperiments } from '../../data/experiments'
+
+const ITEM = 'block px-3 py-3 sm:py-1.5 text-sm font-mono hover:bg-void-green/10 focus-visible:bg-void-green/15 focus-visible:outline-none active:bg-void-green/20 transition-colors'
+const FOOTER_ITEM = 'block px-3 py-3 sm:py-2 text-void-green/60 text-sm hover:bg-void-green/10 focus-visible:bg-void-green/15 focus-visible:outline-none active:bg-void-green/20'
 
 /**
- * Dropdown navigation for jumping between experiments
+ * Experiment chrome: home link plus a dropdown to jump between experiments.
+ * The panel lists every category newest first, scrolled to the current
+ * experiment, with its newer/older neighbours pinned along the bottom.
  */
 const ExperimentNav = ({ currentCategory, currentExperiment }) => {
   const [isOpen, setIsOpen] = useState(false)
   const menuRef = useRef(null)
+  const toggleRef = useRef(null)
+  const { newer, older } = getAdjacentExperiments(currentCategory, currentExperiment)
 
   useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) {
-        setIsOpen(false)
-      }
+    if (!isOpen) return undefined
+    const onPointer = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) setIsOpen(false)
     }
-    document.addEventListener('click', handleClickOutside)
-    return () => document.removeEventListener('click', handleClickOutside)
-  }, [])
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return
+      setIsOpen(false)
+      toggleRef.current?.focus()
+    }
+    // On phones the panel spans the viewport, wherever the toggle sits.
+    const panel = menuRef.current?.querySelector('#experiment-nav-panel')
+    if (panel && window.innerWidth < 640) panel.style.left = `${8 - menuRef.current.getBoundingClientRect().left}px`
+    // Scroll only the panel to the current experiment, never the page behind it.
+    const current = panel?.querySelector('[aria-current="page"]')
+    if (panel && current) panel.scrollTop = current.offsetTop - panel.clientHeight / 2
+    document.addEventListener('click', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('click', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [isOpen])
 
-  const categories = Object.values(CATEGORIES)
+  const close = () => setIsOpen(false)
 
   return (
     <div className="flex items-center gap-2 sm:gap-3">
       <Link
         to="/"
+        aria-label="ClawedCode home"
         className="min-h-[44px] sm:min-h-0 min-w-[44px] sm:min-w-0 flex items-center justify-center text-void-green/60 hover:text-void-green text-base sm:text-sm transition-colors"
         data-testid="nav-home"
       >
         ⌂
       </Link>
       <span className="text-void-green/30 hidden sm:inline">/</span>
-      <div className="relative z-50" ref={menuRef}>
+      {/* Experiments bind Enter and Space on window; keep them from swallowing
+          keyboard activation of the nav's own button and links. */}
+      <div
+        className="relative z-50"
+        ref={menuRef}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }}
+      >
         <button
+          ref={toggleRef}
+          type="button"
           onClick={() => setIsOpen(!isOpen)}
+          aria-expanded={isOpen}
+          aria-controls="experiment-nav-panel"
+          aria-label="Browse experiments"
           className="min-h-[44px] sm:min-h-0 px-2 sm:px-0 flex items-center gap-2 text-void-cyan hover:text-void-green text-sm transition-colors active:scale-95"
           data-testid="experiment-nav-toggle"
         >
           <span className="hidden sm:inline">∴ experiments</span>
           <span className="sm:hidden">∴</span>
-          <span className={`text-xs transition-transform ${isOpen ? 'rotate-180' : ''}`}>▼</span>
+          <span aria-hidden="true" className={`text-xs transition-transform ${isOpen ? 'rotate-180' : ''}`}>▼</span>
         </button>
 
-      {isOpen && (
-        <div className="absolute top-full left-0 mt-2 w-[calc(100vw-1rem)] sm:w-72 max-h-[70vh] overflow-y-auto bg-void-dark/95 backdrop-blur-sm border border-void-green/30 z-50 shadow-lg">
-          {categories.map(category => (
-            <div key={category.slug} className="border-b border-void-green/10 last:border-b-0">
-              <div className="px-3 py-2 text-void-green/50 text-xs uppercase tracking-wider bg-void-dark/95 sticky top-0">
-                {category.title}
+        {isOpen && (
+          <div
+            id="experiment-nav-panel"
+            className="absolute top-full left-0 mt-2 w-[calc(100vw-1rem)] sm:w-80 max-h-[70vh] overflow-y-auto bg-void-dark/95 backdrop-blur-sm border border-void-green/30 z-50 shadow-lg"
+            data-testid="experiment-nav-panel"
+          >
+            {Object.values(CATEGORIES).map(category => (
+              <div key={category.slug} className="border-b border-void-green/10 last:border-b-0">
+                <div className="px-3 py-2 text-void-green/50 text-xs uppercase tracking-wider bg-void-dark/95 sticky top-0">
+                  {category.title}
+                </div>
+                {getCategoryExperiments(category.slug).map(exp => {
+                  const isActive = category.slug === currentCategory && exp.slug === currentExperiment
+                  return (
+                    <Link
+                      key={exp.slug}
+                      to={exp.path}
+                      onClick={close}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`${ITEM} ${isActive ? 'bg-void-green/20' : ''}`}
+                      style={{ color: exp.color }}
+                    >
+                      {exp.name}
+                    </Link>
+                  )
+                })}
               </div>
-              {category.experiments.map(exp => {
-                const isActive = category.slug === currentCategory && exp.slug === currentExperiment
-                return (
-                  <Link
-                    key={exp.slug}
-                    to={`/playground/${category.slug}/${exp.slug}`}
-                    onClick={() => setIsOpen(false)}
-                    className={`block px-3 py-3 sm:py-1.5 text-sm font-mono hover:bg-void-green/10 active:bg-void-green/20 transition-colors ${
-                      isActive ? 'bg-void-green/20' : ''
-                    }`}
-                    style={{ color: exp.color }}
-                  >
-                    {exp.name}
-                  </Link>
-                )
-              })}
+            ))}
+            <div className="border-t border-void-green/20">
+              <Link to="/playground" onClick={close} className={FOOTER_ITEM}>
+                ⌂ all experiments
+              </Link>
+              <Link to="/" onClick={close} className={FOOTER_ITEM}>
+                ← return to ClawedCode
+              </Link>
             </div>
-          ))}
-          <div className="border-t border-void-green/20">
-            <Link
-              to="/playground"
-              onClick={() => setIsOpen(false)}
-              className="block px-3 py-3 sm:py-2 text-void-green/60 text-sm hover:bg-void-green/10 active:bg-void-green/20"
-            >
-              ⌂ all experiments
-            </Link>
-            <Link
-              to="/"
-              onClick={() => setIsOpen(false)}
-              className="block px-3 py-3 sm:py-2 text-void-green/60 text-sm hover:bg-void-green/10 active:bg-void-green/20"
-            >
-              ← return to ClawedCode
-            </Link>
+            {(newer || older) && (
+              <div className="sticky bottom-0 grid grid-cols-2 border-t border-void-green/30 bg-void-dark" data-testid="experiment-nav-adjacent">
+                {[['newer', newer, '←'], ['older', older, '→']].map(([label, exp, arrow]) => exp ? (
+                  <Link
+                    key={label}
+                    to={exp.path}
+                    onClick={close}
+                    className={`${FOOTER_ITEM} min-w-0 ${label === 'older' ? 'text-right border-l border-void-green/10' : ''}`}
+                    data-testid={`experiment-nav-${label}`}
+                  >
+                    <span className="block text-[10px] uppercase tracking-wider text-void-green/40">
+                      {label === 'newer' ? `${arrow} newer` : `older ${arrow}`}
+                    </span>
+                    <span className="block truncate font-mono" style={{ color: exp.color }}>{exp.name}</span>
+                  </Link>
+                ) : <span key={label} className={label === 'older' ? 'border-l border-void-green/10' : ''} />)}
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        )}
       </div>
     </div>
   )
