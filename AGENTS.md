@@ -22,6 +22,7 @@
 ## Testing Guidelines
 - Run `npm run dev` or `npm run preview` and exercise affected routes, terminal commands, and JSON-driven pages. Confirm static assets resolve from `public/`.
 - For data additions (field reports, mind captures, playground experiments), ensure IDs/paths match real assets and navigation lists.
+- A playground experiment is one component file, `src/components/playground/experiments/{category}/{Name}.jsx`, plus its entry in `src/data/experiments.js`. The router lazy-loads every file matching that pattern and keys it by the kebab-case file name, which must equal the registry slug. Do not add router imports. Put helper modules in a subfolder, such as `{category}/{name}/`, which the router never treats as an experiment.
 - If you add automated tests, follow Vite/Vitest defaults and co-locate specs with source files.
 
 ## Commit & Pull Request Guidelines
