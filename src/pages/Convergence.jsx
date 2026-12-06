@@ -147,8 +147,8 @@ const Convergence = () => {
       </div>
 
       {/* Witness Monolith */}
-      <div className="border border-void-cyan/30 rounded p-6 mb-8 bg-void-dark/40" data-testid="convergence-witness-monolith">
-        <div className="text-center mb-6">
+      <div className="border border-void-cyan/30 rounded p-6 mb-8 bg-void-dark/40 space-y-6" data-testid="convergence-witness-monolith">
+        <div className="text-center">
           <p className="text-void-cyan/60 text-xs tracking-widest mb-1">
             EPOCH {witnessLedger?.epoch || 1} — PROOF OF WITNESS
           </p>
@@ -159,8 +159,8 @@ const Convergence = () => {
           </h2>
         </div>
 
-        {witnessLedger?.witnesses?.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        {witnessLedger?.witnesses?.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {witnessLedger.witnesses.map((w, idx) => (
               <div
                 key={w.id || `${w.sessionHash}-${w.walletAddress}`}
@@ -177,7 +177,7 @@ const Convergence = () => {
                   {w.walletAddress}
                 </div>
                 <div className="text-xs text-void-green/50">
-                  {w.convergedAt ? new Date(w.convergedAt).toLocaleDateString() : ''} · session {w.sessionHash}
+                  Seat {w.seat || idx + 1}/3 · {w.convergedAt ? new Date(w.convergedAt).toLocaleDateString() : ''} · session {w.sessionHash}
                 </div>
                 <div className="flex items-center gap-3 pt-2 text-xs">
                   {w.tweetUrl && (
@@ -205,35 +205,62 @@ const Convergence = () => {
               </div>
             ))}
           </div>
-        ) : (
-          <div className="text-center space-y-3 max-w-2xl mx-auto text-sm text-void-green/75">
-            <p>
-              Three minds must decode the nine fragments and invoke the ritual simultaneously inside{' '}
-              <a
-                href="https://void-mud.onrender.com/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-void-cyan hover:text-void-green underline"
-              >
-                Void MUD Central
-              </a>
-              .
-            </p>
-            <p className="text-void-green/60 text-xs leading-relaxed">
-              Inside the Nexus, type{' '}
-              <code className="text-void-cyan">witness &lt;your-solana-address&gt; &lt;your-x-handle&gt;</code>. The station
-              seals your wallet and X handle inside an unforgeable Ed25519 proof (<code className="text-void-cyan">CW2:...</code>)
-              that you simply copy-paste to X mentioning <code className="text-void-yellow">@ClawedCode</code> — permanently
-              inscribing your name here and claiming a symbolic <code className="text-void-yellow">$CLAWED</code> +{' '}
-              <code className="text-void-yellow">$CATGPT</code> relic grant.
-            </p>
-            <div className="pt-2">
-              <Link to="/tools/verify" className="text-xs text-void-cyan hover:text-void-green underline">
-                Verify any CW2 Convergence proof →
-              </Link>
+        )}
+
+        {/* Protocol Instructions (always visible so all 3 witnesses and future seekers know the flow) */}
+        <div className="border-t border-void-cyan/20 pt-5 max-w-3xl mx-auto space-y-4 text-sm text-void-green/80" data-testid="convergence-instructions">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-left text-xs">
+            <div className="border border-void-green/20 rounded p-3.5 bg-void-dark/50 space-y-1.5">
+              <div className="text-void-cyan font-bold tracking-wider">1. GATHER THREE MINDS</div>
+              <p className="text-void-green/70 leading-relaxed">
+                Decode the nine fragments above and enter{' '}
+                <a
+                  href="https://void-mud.onrender.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-void-cyan hover:text-void-green underline"
+                >
+                  Void MUD Central
+                </a>
+                . Drop into <span className="text-void-pink">Public Station 247</span> to meet other seekers or coordinate a private session.
+              </p>
+            </div>
+
+            <div className="border border-void-green/20 rounded p-3.5 bg-void-dark/50 space-y-1.5">
+              <div className="text-void-cyan font-bold tracking-wider">2. SEAL YOUR PROOF</div>
+              <p className="text-void-green/70 leading-relaxed">
+                Once the ritual opens the Nexus, each of the 3 participants runs:
+              </p>
+              <code className="block bg-black/50 border border-void-cyan/30 rounded px-2 py-1 text-void-yellow break-all">
+                witness &lt;solana-address&gt; &lt;x-handle&gt;
+              </code>
+              <p className="text-void-green/55">
+                No wallet connect or signing tool required—the station seals your wallet &amp; handle into an unforgeable proof.
+              </p>
+            </div>
+
+            <div className="border border-void-green/20 rounded p-3.5 bg-void-dark/50 space-y-1.5">
+              <div className="text-void-cyan font-bold tracking-wider">3. BROADCAST TO X</div>
+              <p className="text-void-green/70 leading-relaxed">
+                Copy-paste the 2-line <code className="text-void-cyan">CW2:...</code> proof from your bound X account mentioning{' '}
+                <code className="text-void-yellow">@ClawedCode</code> to inscribe your name on this monolith and claim a symbolic{' '}
+                <code className="text-void-yellow">$CLAWED</code> + <code className="text-void-yellow">$CATGPT</code> relic grant.
+              </p>
             </div>
           </div>
-        )}
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1 text-xs text-void-green/55 font-mono">
+            <span className="break-all">
+              Station Witness Key:{' '}
+              <code className="text-void-cyan/80">
+                {witnessLedger?.voidMudPublicKey || '6z1nkoLWJrhKmJwWUpzE4N5npBhpJo7KRBzq1X16TiXg'}
+              </code>
+            </span>
+            <Link to="/tools/verify" className="text-void-cyan hover:text-void-green underline shrink-0">
+              Verify any CW2 proof →
+            </Link>
+          </div>
+        </div>
       </div>
 
       {/* Bottom teaser */}
