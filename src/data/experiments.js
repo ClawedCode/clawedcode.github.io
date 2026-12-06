@@ -80,7 +80,8 @@ export const CATEGORIES = {
       { slug: 'abacus-viscera', added: '2026-10-04', name: 'abacus.viscera()', color: '#d8a641', desc: 'slide beads along hanging operator rods and tie cords that must physically reach // notches you earn grip the count' },
       { slug: 'small-hours', added: '2026-11-01', name: 'small.hours()', color: '#ffb35c', desc: 'cross a sleeping house at 3 a.m. where every paw is a wave that bends through doorways // creep, shut doors, and move under the clock to bring three small things home' },
       { slug: 'fly-loft', added: '2026-11-12', name: 'fly.loft()', color: '#c9a24a', desc: 'run the ropes above a small theatre where every seat sees a different show // hang the cloths, trim the borders, hide every pipe from row A and the gods, then raise the curtain and read the notice' },
-      { slug: 'splat-recall', added: '2026-11-29', name: 'splat.recall()', color: '#f3c95b', desc: 'a void cat keeps memories as a few dozen 2D gaussians fit live on your GPU // paint what it attends to, forget the splats it wastes, ink something of yours and watch them chase it' }
+      { slug: 'splat-recall', added: '2026-11-29', name: 'splat.recall()', color: '#f3c95b', desc: 'a void cat keeps memories as a few dozen 2D gaussians fit live on your GPU // paint what it attends to, forget the splats it wastes, ink something of yours and watch them chase it' },
+      { slug: 'dream-chord', added: '2026-12-06', name: 'dream.chord()', color: '#f6b85e', desc: 'a void cat learns to dream in one jump with MeanFlow, trained live on your GPU // drag noise seeds, flip chord against tangent, starve the time plane, feed it a word' }
     ]
   },
   linguistics: {
