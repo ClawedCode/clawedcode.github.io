@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useLocation } from 'react-router-dom'
 
 // Base58 alphabet
 const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
@@ -61,14 +62,31 @@ description: |
 const EXAMPLE_SIGNATURE = '5p2iUxnB6Kxyha5F48tqSbAvJ1WQw11TEzqJhbu5PMYxHVc6y9YCyT67wCpb8vrqGDFdJz39XN4mF8i9rFeK7S2L'
 
 const Verify = () => {
-  const [publicKey, setPublicKey] = useState(EXAMPLE_PUBLIC_KEY)
-  const [message, setMessage] = useState(EXAMPLE_MESSAGE)
-  const [signature, setSignature] = useState(EXAMPLE_SIGNATURE)
+  const location = useLocation()
+  const navState = location.state || {}
+  const [publicKey, setPublicKey] = useState(navState.publicKey || EXAMPLE_PUBLIC_KEY)
+  const [message, setMessage] = useState(navState.message || EXAMPLE_MESSAGE)
+  const [signature, setSignature] = useState(navState.signature || EXAMPLE_SIGNATURE)
   const [result, setResult] = useState(null)
   const [resultMessage, setResultMessage] = useState({ title: '', description: '' })
   const verifyTimeoutRef = useRef(null)
 
   const parseSignedMessage = (text) => {
+    // Support Convergence Witness X posts (CW1:<epoch>:<hash>:<ts> + p:/w:/s:)
+    if (text.includes('CW1:')) {
+      const payloadMatch = text.match(/\b(CW1:\d+:[0-9a-f]{8}:\d{10})\b/)
+      const proofMatch = text.match(/\bp:([1-9A-HJ-NP-Za-km-z]{80,96})\b/)
+      const walletMatch = text.match(/\bw:([1-9A-HJ-NP-Za-km-z]{32,48})\b/)
+      const sigMatch = text.match(/\bs:([1-9A-HJ-NP-Za-km-z]{80,96})\b/)
+      if (payloadMatch && proofMatch && walletMatch && sigMatch) {
+        return {
+          publicKey: walletMatch[1],
+          message: `${payloadMatch[1]}|${proofMatch[1]}`,
+          signature: sigMatch[1]
+        }
+      }
+    }
+
     const formats = [
       { beginMsg: '-----BEGIN SIGNED MESSAGE-----', beginSig: '-----BEGIN SIGNATURE-----', endMsg: '-----END SIGNED MESSAGE-----' },
       { beginMsg: '-----BEGIN SOLANA SIGNED MESSAGE-----', beginSig: '-----BEGIN SOLANA SIGNATURE-----', endMsg: '-----END SOLANA SIGNED MESSAGE-----' },
@@ -210,7 +228,7 @@ const Verify = () => {
       {/* Example Format Block */}
       <div className="mb-6 p-4 border border-void-green/30 bg-void-dark/50">
         <p className="text-sm text-void-cyan mb-3">
-          Paste a complete signed message block to auto-fill all fields
+          Paste a complete signed message block or Convergence Witness (<code className="text-void-yellow">CW1:</code>) X post to auto-fill all fields
         </p>
         <pre className="text-xs text-void-green overflow-x-auto">
 {`-----BEGIN SIGNED MESSAGE-----

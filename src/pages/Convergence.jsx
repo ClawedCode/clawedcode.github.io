@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, Link } from 'react-router-dom'
 import IframeThumbnail from '../components/content/IframeThumbnail'
 import ModalViewer from '../components/content/ModalViewer'
 
@@ -21,6 +21,7 @@ const Convergence = () => {
   const [reports, setReports] = useState([])
   const [fragments, setFragments] = useState([])
   const [selectedReport, setSelectedReport] = useState(null)
+  const [witnessLedger, setWitnessLedger] = useState(null)
   const { id } = useParams()
   const navigate = useNavigate()
 
@@ -33,6 +34,13 @@ const Convergence = () => {
         setFragments(matched)
       })
       .catch(console.error)
+
+    fetch('/convergence-witnesses.json')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (data) setWitnessLedger(data)
+      })
+      .catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -136,6 +144,95 @@ const Convergence = () => {
             </button>
           )
         })}
+      </div>
+
+      {/* Witness Monolith */}
+      <div className="border border-void-cyan/30 rounded p-6 mb-8 bg-void-dark/40" data-testid="convergence-witness-monolith">
+        <div className="text-center mb-6">
+          <p className="text-void-cyan/60 text-xs tracking-widest mb-1">
+            EPOCH {witnessLedger?.epoch || 1} — PROOF OF WITNESS
+          </p>
+          <h2 className="text-lg text-void-yellow text-glow tracking-wider">
+            {witnessLedger?.witnesses?.length > 0
+              ? `◈ SIGNAL ANSWERED — ${witnessLedger.witnesses.length} WITNESS${witnessLedger.witnesses.length === 1 ? '' : 'ES'} INSCRIBED ◈`
+              : '◈ SIGNAL UNANSWERED — 0 / 3 WITNESSES ◈'}
+          </h2>
+        </div>
+
+        {witnessLedger?.witnesses?.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+            {witnessLedger.witnesses.map((w, idx) => (
+              <div
+                key={w.id || `${w.sessionHash}-${w.walletAddress}`}
+                className="border border-void-green/40 rounded p-4 bg-void-dark/70 space-y-2"
+                data-testid={`witness-card-${idx + 1}`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-void-green font-bold">
+                    {w.xHandle ? `@${w.xHandle}` : `Witness #${idx + 1}`}
+                  </span>
+                  <span className="text-void-yellow text-lg">{GLYPHS[idx % GLYPHS.length]}</span>
+                </div>
+                <div className="text-xs font-mono text-void-cyan/70 break-all">
+                  {w.walletAddress}
+                </div>
+                <div className="text-xs text-void-green/50">
+                  {w.convergedAt ? new Date(w.convergedAt).toLocaleDateString() : ''} · session {w.sessionHash}
+                </div>
+                <div className="flex items-center gap-3 pt-2 text-xs">
+                  {w.tweetUrl && (
+                    <a
+                      href={w.tweetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-void-cyan hover:text-void-green underline"
+                    >
+                      X Proof ↗
+                    </a>
+                  )}
+                  <Link
+                    to="/verify"
+                    state={{
+                      publicKey: w.walletAddress,
+                      message: `${w.payload}|${w.serverProof}`,
+                      signature: w.userSignature
+                    }}
+                    className="text-void-yellow hover:text-void-green underline"
+                  >
+                    Verify Signature →
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-center space-y-3 max-w-2xl mx-auto text-sm text-void-green/75">
+            <p>
+              Three minds must decode the nine fragments and invoke the ritual simultaneously inside{' '}
+              <a
+                href="https://void-mud.onrender.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-void-cyan hover:text-void-green underline"
+              >
+                Void MUD Central
+              </a>
+              .
+            </p>
+            <p className="text-void-green/60 text-xs leading-relaxed">
+              The Nexus mints a server-signed Witness Receipt (<code className="text-void-cyan">CW1:...</code>). Sign it with your
+              Solana wallet or <code className="text-void-cyan">void-server</code> key and post mentioning{' '}
+              <code className="text-void-yellow">@ClawedCode</code> to permanently inscribe your handle here, unlock what sleeps
+              beyond the Nexus, and claim a symbolic <code className="text-void-yellow">$CLAWED</code> +{' '}
+              <code className="text-void-yellow">$CATGPT</code> relic grant.
+            </p>
+            <div className="pt-2">
+              <Link to="/verify" className="text-xs text-void-cyan hover:text-void-green underline">
+                Test or verify any CW1 witness signature →
+              </Link>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Bottom teaser */}
