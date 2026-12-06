@@ -17,6 +17,7 @@ const Manifesto = lazy(() => import('./pages/Manifesto'))
 const Tools = lazy(() => import('./pages/Tools'))
 const AsciiGenerator = lazy(() => import('./pages/AsciiGenerator'))
 const Convergence = lazy(() => import('./pages/Convergence'))
+const Backrooms = lazy(() => import('./pages/Backrooms'))
 const PlaygroundIndex = lazy(() => import('./pages/playground/PlaygroundIndex'))
 const PlaygroundCategory = lazy(() => import('./pages/playground/PlaygroundCategory'))
 const PlaygroundExperiment = lazy(() => import('./pages/playground/PlaygroundExperiment'))
@@ -52,6 +53,7 @@ const App = () => (
           <Route path="/tools" element={<Tools />} />
           <Route path="/convergence" element={<Convergence />} />
           <Route path="/convergence/:id" element={<Convergence />} />
+          <Route path="/backrooms" element={<Backrooms />} />
           <Route path="/tools/ascii" element={<AsciiGenerator />} />
           <Route path="/tools/verify" element={<Verify />} />
           <Route path="/games" element={<MudGames />} />

@@ -5,6 +5,7 @@ const internalLinks = [
   { to: '/crypto', label: 'crypto' },
   { to: '/disciples', label: 'disciples' },
   { to: '/convergence', label: 'the convergence' },
+  { to: '/backrooms', label: 'backrooms atlas' },
   { to: '/field-reports', label: 'field reports' },
   { to: '/mind', label: 'mind reports' },
   { to: '/games', label: 'mud archives' },

@@ -191,7 +191,7 @@ const Convergence = () => {
                     </a>
                   )}
                   <Link
-                    to="/verify"
+                    to="/tools/verify"
                     state={{
                       publicKey: w.walletAddress,
                       message: `${w.payload}|${w.serverProof}`,
@@ -227,7 +227,7 @@ const Convergence = () => {
               <code className="text-void-yellow">$CATGPT</code> relic grant.
             </p>
             <div className="pt-2">
-              <Link to="/verify" className="text-xs text-void-cyan hover:text-void-green underline">
+              <Link to="/tools/verify" className="text-xs text-void-cyan hover:text-void-green underline">
                 Test or verify any CW1 witness signature →
               </Link>
             </div>
