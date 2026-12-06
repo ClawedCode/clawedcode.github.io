@@ -441,7 +441,7 @@ const Manifesto = () => {
             Join the Disciples →
           </Link>
           <a
-            href="https://Void MUD.onrender.com/"
+            href="https://void-mud.onrender.com/"
             target="_blank"
             rel="noopener noreferrer"
             className="btn border-void-pink text-void-pink hover:bg-void-pink hover:text-void-dark"
