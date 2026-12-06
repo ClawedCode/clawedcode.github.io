@@ -21,7 +21,7 @@ export const DREAMS = [
     title: 'the cat that sits in it',
     line: 'every point of noise has exactly one place it lands. the map is the dream.',
     task: 'drag the noise seed e until its one-jump landing x sits inside the dashed ring on the left ear.',
-    keepAt: 0.82,
+    keepAt: 0.76,
     minSteps: 2500,
     needs: 'ear'
   },
@@ -30,7 +30,7 @@ export const DREAMS = [
     title: 'something of yours',
     line: 'type a word or draw a shape. the void will learn it while you watch, and then dream it in one step.',
     task: 'feed it a dream: type a word or paint with the brush.',
-    keepAt: 0.8,
+    keepAt: 0.76,
     minSteps: 3200,
     needs: 'own'
   }
