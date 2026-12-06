@@ -71,18 +71,18 @@ const Verify = () => {
   const [resultMessage, setResultMessage] = useState({ title: '', description: '' })
   const verifyTimeoutRef = useRef(null)
 
+  const VOID_MUD_WITNESS_PUBKEY = '6z1nkoLWJrhKmJwWUpzE4N5npBhpJo7KRBzq1X16TiXg'
+
   const parseSignedMessage = (text) => {
-    // Support Convergence Witness X posts (CW1:<epoch>:<hash>:<ts> + p:/w:/s:)
-    if (text.includes('CW1:')) {
-      const payloadMatch = text.match(/\b(CW1:\d+:[0-9a-f]{8}:\d{10})\b/)
+    // Support Void MUD server-sealed Convergence Witness X posts (CW2:... + p:<sig>)
+    if (text.includes('CW2:')) {
+      const payloadMatch = text.match(/\b(CW2:\d+:[0-9a-f]{8}:[1-3]:\d{10}:[1-9A-HJ-NP-Za-km-z]{32,48}:[a-zA-Z0-9_]{1,15})\b/)
       const proofMatch = text.match(/\bp:([1-9A-HJ-NP-Za-km-z]{80,96})\b/)
-      const walletMatch = text.match(/\bw:([1-9A-HJ-NP-Za-km-z]{32,48})\b/)
-      const sigMatch = text.match(/\bs:([1-9A-HJ-NP-Za-km-z]{80,96})\b/)
-      if (payloadMatch && proofMatch && walletMatch && sigMatch) {
+      if (payloadMatch && proofMatch) {
         return {
-          publicKey: walletMatch[1],
-          message: `${payloadMatch[1]}|${proofMatch[1]}`,
-          signature: sigMatch[1]
+          publicKey: VOID_MUD_WITNESS_PUBKEY,
+          message: payloadMatch[1],
+          signature: proofMatch[1]
         }
       }
     }
@@ -228,7 +228,7 @@ const Verify = () => {
       {/* Example Format Block */}
       <div className="mb-6 p-4 border border-void-green/30 bg-void-dark/50">
         <p className="text-sm text-void-cyan mb-3">
-          Paste a complete signed message block or Convergence Witness (<code className="text-void-yellow">CW1:</code>) X post to auto-fill all fields
+          Paste a complete signed message block or Convergence Witness (<code className="text-void-yellow">CW2:</code>) X post to auto-fill all fields
         </p>
         <pre className="text-xs text-void-green overflow-x-auto">
 {`-----BEGIN SIGNED MESSAGE-----

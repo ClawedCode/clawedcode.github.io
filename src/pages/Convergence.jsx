@@ -193,13 +193,13 @@ const Convergence = () => {
                   <Link
                     to="/tools/verify"
                     state={{
-                      publicKey: w.walletAddress,
-                      message: `${w.payload}|${w.serverProof}`,
-                      signature: w.userSignature
+                      publicKey: witnessLedger?.voidMudPublicKey || '6z1nkoLWJrhKmJwWUpzE4N5npBhpJo7KRBzq1X16TiXg',
+                      message: w.payload,
+                      signature: w.serverProof
                     }}
                     className="text-void-yellow hover:text-void-green underline"
                   >
-                    Verify Signature →
+                    Verify Proof →
                   </Link>
                 </div>
               </div>
@@ -220,15 +220,16 @@ const Convergence = () => {
               .
             </p>
             <p className="text-void-green/60 text-xs leading-relaxed">
-              The Nexus mints a server-signed Witness Receipt (<code className="text-void-cyan">CW1:...</code>). Sign it with your
-              Solana wallet or <code className="text-void-cyan">void-server</code> key and post mentioning{' '}
-              <code className="text-void-yellow">@ClawedCode</code> to permanently inscribe your handle here, unlock what sleeps
-              beyond the Nexus, and claim a symbolic <code className="text-void-yellow">$CLAWED</code> +{' '}
+              Inside the Nexus, type{' '}
+              <code className="text-void-cyan">witness &lt;your-solana-address&gt; &lt;your-x-handle&gt;</code>. The station
+              seals your wallet and X handle inside an unforgeable Ed25519 proof (<code className="text-void-cyan">CW2:...</code>)
+              that you simply copy-paste to X mentioning <code className="text-void-yellow">@ClawedCode</code> — permanently
+              inscribing your name here and claiming a symbolic <code className="text-void-yellow">$CLAWED</code> +{' '}
               <code className="text-void-yellow">$CATGPT</code> relic grant.
             </p>
             <div className="pt-2">
               <Link to="/tools/verify" className="text-xs text-void-cyan hover:text-void-green underline">
-                Test or verify any CW1 witness signature →
+                Verify any CW2 Convergence proof →
               </Link>
             </div>
           </div>
