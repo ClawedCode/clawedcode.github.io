@@ -1,0 +1,1847 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>only where it touches</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 900px; height: 900px; overflow: hidden; background: #000; }
+  canvas { display: block; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+
+    <style id="render-900x900-expand">
+      .max-w-xs, .max-w-sm, .max-w-md, .max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, .max-w-4xl, .max-w-5xl,
+      .cyber-panel, .glass-panel, .interactive-layer, [class*="panel"] {
+        max-width: none !important;
+        width: 100% !important;
+      }
+      html, body {
+        width: 900px;
+        height: 900px;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+    </style>
+  
+</head>
+<body>
+<script type="module">
+// DURATION: 45
+// TITLE: only where it touches
+import * as THREE from 'three';
+// @asset-begin voidCatToon@1
+// voidCatToon v1: ClawedCode as a cel-shaded cartoon kitten. Chibi proportions (a head as wide
+// as the body is long, stub legs, a long thin tail), flat near-black fur with one hard gloss
+// shape and a cool rim, an inverted-hull ink outline, big yellow eyes with round pupils drawn in
+// a shader (gaze, pupil size, lids), rose ear linings, a rose nose and thin white whiskers.
+// One signed distance field per pose ('stand' or 'sit'), meshed with surface nets and skinned.
+const createVoidCatToon = (() => {
+  const v3 = (x, y, z) => [x, y, z];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const addv = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+  const smax = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.max(a, b) + h * h * k * 0.25; };
+
+  function ellipsoid(c, r) {
+    return {
+      f: (x, y, z) => {
+        const px = (x - c[0]) / r[0], py = (y - c[1]) / r[1], pz = (z - c[2]) / r[2];
+        const k0 = Math.sqrt(px * px + py * py + pz * pz);
+        const qx = px / r[0], qy = py / r[1], qz = pz / r[2];
+        const k1 = Math.sqrt(qx * qx + qy * qy + qz * qz);
+        return k1 > 1e-9 ? k0 * (k0 - 1) / k1 : -Math.min(r[0], r[1], r[2]);
+      },
+      box: [c[0] - r[0], c[1] - r[1], c[2] - r[2], c[0] + r[0], c[1] + r[1], c[2] + r[2]]
+    };
+  }
+  function roundCone(a, b, r1, r2) {
+    const ba = sub(b, a), l2 = dot(ba, ba), rr = r1 - r2, a2 = l2 - rr * rr, il2 = 1 / l2;
+    return {
+      f: (x, y, z) => {
+        const pax = x - a[0], pay = y - a[1], paz = z - a[2];
+        const yy = pax * ba[0] + pay * ba[1] + paz * ba[2], zz = yy - l2;
+        const xx = pax * l2 - ba[0] * yy, xy = pay * l2 - ba[1] * yy, xz = paz * l2 - ba[2] * yy;
+        const x2 = xx * xx + xy * xy + xz * xz, y2 = yy * yy * l2, z2 = zz * zz * l2;
+        const k = Math.sign(rr) * rr * rr * x2;
+        if (Math.sign(zz) * a2 * z2 > k) return Math.sqrt(x2 + z2) * il2 - r2;
+        if (Math.sign(yy) * a2 * y2 < k) return Math.sqrt(x2 + y2) * il2 - r1;
+        return (Math.sqrt(x2 * a2 * il2) + yy * rr) * il2 - r1;
+      },
+      box: [Math.min(a[0] - r1, b[0] - r2), Math.min(a[1] - r1, b[1] - r2), Math.min(a[2] - r1, b[2] - r2),
+        Math.max(a[0] + r1, b[0] + r2), Math.max(a[1] + r1, b[1] + r2), Math.max(a[2] + r1, b[2] + r2)]
+    };
+  }
+  // an ear is a three-sided pyramid with rounded edges
+  function pyramid(A, B0, B1, B2, round) {
+    const cen = [(A[0] + B0[0] + B1[0] + B2[0]) / 4, (A[1] + B0[1] + B1[1] + B2[1]) / 4, (A[2] + B0[2] + B1[2] + B2[2]) / 4];
+    const faces = [[A, B0, B1], [A, B1, B2], [A, B2, B0], [B0, B2, B1]].map(([p, q, r]) => {
+      let n = norm(cross(sub(q, p), sub(r, p)));
+      if (dot(n, sub(cen, p)) > 0) n = [-n[0], -n[1], -n[2]];
+      return [n, dot(n, p)];
+    });
+    const xs = [A, B0, B1, B2];
+    return {
+      f: (x, y, z) => {
+        let d = -1e9;
+        for (const [n, o] of faces) d = smax(d, n[0] * x + n[1] * y + n[2] * z - o, round);
+        return d;
+      },
+      box: [Math.min(...xs.map((p) => p[0])), Math.min(...xs.map((p) => p[1])), Math.min(...xs.map((p) => p[2])),
+        Math.max(...xs.map((p) => p[0])), Math.max(...xs.map((p) => p[1])), Math.max(...xs.map((p) => p[2]))]
+    };
+  }
+
+  // The unit cat: x forward, y up, z to the cat's right (its left side is z < 0), paws on y = 0.
+  // Each pose is its own field, because a standing cat bent into a sit reads as a capsule.
+  const POSES = {
+    stand: {
+      head: v3(0.19, 0.61, 0),
+      body: [
+        [ellipsoid(v3(0.03, 0.31, 0), v3(0.16, 0.165, 0.155)), 0.06],
+        [ellipsoid(v3(-0.14, 0.3, 0), v3(0.2, 0.16, 0.16)), 0.06],
+        [ellipsoid(v3(-0.27, 0.31, 0), v3(0.16, 0.165, 0.155)), 0.06]
+      ],
+      neck: [v3(0.06, 0.4, 0), v3(0.13, 0.5, 0), 0.13, 0.14],
+      fore: (s) => [v3(0.07, 0.27, 0.085 * s), v3(0.085, 0.15, 0.085 * s), v3(0.095, 0.06, 0.085 * s), v3(0.125, 0.042, 0.085 * s)],
+      thigh: (s) => [v3(-0.28, 0.24, 0.095 * s), v3(0.12, 0.14, 0.075)],
+      hock: (s) => [v3(-0.3, 0.15, 0.1 * s), v3(-0.295, 0.06, 0.1 * s)],
+      hindPaw: (s) => [v3(-0.265, 0.042, 0.1 * s), v3(0.075, 0.044, 0.064)],
+      tail: [v3(-0.4, 0.34, 0), v3(-0.53, 0.4, 0), v3(-0.62, 0.52, 0), v3(-0.64, 0.68, 0), v3(-0.59, 0.82, 0), v3(-0.5, 0.9, 0), v3(-0.41, 0.89, 0)],
+      bones: {
+        body: v3(-0.1, 0.3, 0), neck: v3(0.08, 0.42, 0), headAt: v3(0.14, 0.52, 0),
+        hip: (s) => v3(-0.28, 0.3, 0.095 * s)
+      }
+    },
+    sit: {
+      head: v3(0.085, 0.71, 0),
+      body: [
+        [ellipsoid(v3(-0.1, 0.2, 0), v3(0.21, 0.2, 0.2)), 0.07],
+        [ellipsoid(v3(-0.01, 0.38, 0), v3(0.145, 0.17, 0.15)), 0.07]
+      ],
+      neck: [v3(0.01, 0.48, 0), v3(0.05, 0.57, 0), 0.12, 0.13],
+      fore: (s) => [v3(0.06, 0.37, 0.075 * s), v3(0.1, 0.2, 0.08 * s), v3(0.125, 0.06, 0.082 * s), v3(0.152, 0.042, 0.082 * s)],
+      thigh: (s) => [v3(-0.05, 0.15, 0.165 * s), v3(0.15, 0.14, 0.078)],
+      hock: (s) => [v3(0.0, 0.06, 0.185 * s), v3(0.04, 0.05, 0.19 * s)],
+      hindPaw: (s) => [v3(0.075, 0.037, 0.19 * s), v3(0.085, 0.038, 0.055)],
+      tail: [v3(-0.29, 0.075, 0), v3(-0.4, 0.05, 0.1), v3(-0.39, 0.046, 0.26), v3(-0.25, 0.046, 0.37), v3(-0.07, 0.046, 0.41), v3(0.09, 0.05, 0.39), v3(0.2, 0.062, 0.32)],
+      bones: {
+        body: v3(-0.1, 0.2, 0), neck: v3(0.01, 0.48, 0), headAt: v3(0.05, 0.58, 0),
+        hip: (s) => v3(-0.05, 0.17, 0.165 * s)
+      }
+    }
+  };
+  const HS = 1.2;   // the head is the character: everything on it scales together
+  // head-local ear corners: tip, front-inner, front-outer, back
+  const EAR = (s) => [v3(-0.02, 0.4, 0.2 * s), v3(0.075, 0.13, 0.055 * s), v3(0.035, 0.07, 0.255 * s), v3(-0.1, 0.13, 0.15 * s)].map((p) => v3(p[0] * HS, p[1] * HS, p[2] * HS));
+  const EAR_BASE = (s) => v3(0.0, 0.12 * HS, 0.15 * HS * s);
+
+  function buildPose(name) {
+    const P = POSES[name], H = P.head;
+    const prims = [];
+    const add = (p, k, bone) => prims.push({ ...p, k, bone });
+    for (const [p, k] of P.body) add(p, k, 'body');
+    add(roundCone(P.neck[0], P.neck[1], P.neck[2], P.neck[3]), 0.06, 'neck');
+    const hs = (x, y, z) => v3(x * HS, y * HS, z * HS);
+    add(ellipsoid(H, hs(0.2, 0.185, 0.24)), 0.06, 'head');
+    for (const s of [-1, 1]) add(ellipsoid(addv(H, hs(0.05, -0.06, 0.125 * s)), hs(0.13, 0.11, 0.13)), 0.05, 'head');
+    add(ellipsoid(addv(H, hs(0.165, -0.07, 0)), hs(0.07, 0.055, 0.09)), 0.04, 'head');
+    for (const s of [-1, 1]) {
+      const side = s < 0 ? 'L' : 'R', sd = s < 0 ? 'l' : 'r';
+      const e = EAR(s).map((p) => addv(H, p));
+      add(pyramid(e[0], e[1], e[2], e[3], 0.03), 0.03, 'ear' + side);
+      const f = P.fore(s);
+      add(roundCone(f[0], f[1], 0.074, 0.064), 0.05, 'f' + sd + 'U');
+      add(roundCone(f[1], f[2], 0.064, 0.058), 0.035, 'f' + sd + 'L');
+      add(ellipsoid(f[3], v3(0.075, 0.044, 0.064)), 0.03, 'f' + sd + 'L');
+      const th = P.thigh(s), hk = P.hock(s), hp = P.hindPaw(s);
+      add(ellipsoid(th[0], th[1]), 0.05, 'h' + sd + 'U');
+      add(roundCone(hk[0], hk[1], 0.066, 0.058), 0.04, 'h' + sd + 'L');
+      add(ellipsoid(hp[0], hp[1]), 0.03, 'h' + sd + 'L');
+    }
+    // the tail is a Catmull-Rom curve through the pose's points, cut into short cones, two per bone
+    const TAIL = [], TN = (P.tail.length - 1) * 2;
+    for (let i = 0; i <= TN; i++) {
+      const u = i / 2, j = Math.min(P.tail.length - 2, Math.floor(u)), f = u - j;
+      const p0 = P.tail[Math.max(0, j - 1)], p1 = P.tail[j], p2 = P.tail[j + 1], p3 = P.tail[Math.min(P.tail.length - 1, j + 2)];
+      TAIL.push([0, 1, 2].map((a) => 0.5 * (2 * p1[a] + (p2[a] - p0[a]) * f + (2 * p0[a] - 5 * p1[a] + 4 * p2[a] - p3[a]) * f * f + (3 * p1[a] - p0[a] - 3 * p2[a] + p3[a]) * f * f * f)));
+    }
+    for (let i = 0; i < TN; i++) add(roundCone(TAIL[i], TAIL[i + 1], 0.04 - 0.009 * i / TN, 0.04 - 0.009 * (i + 1) / TN), i ? 0.008 : 0.05, 't' + Math.floor(i / 2));
+
+    const MARGIN = 0.08;
+    const sdf = (x, y, z) => {
+      let d = 1e9, any = false;
+      for (const p of prims) {
+        const b = p.box;
+        if (x < b[0] - MARGIN || x > b[3] + MARGIN || y < b[1] - MARGIN || y > b[4] + MARGIN || z < b[2] - MARGIN || z > b[5] + MARGIN) continue;
+        const v = p.f(x, y, z);
+        d = any ? smin(d, v, p.k) : v;
+        any = true;
+      }
+      return any ? d : MARGIN;
+    };
+    const grad = (x, y, z) => {
+      const e = 0.0015;
+      return norm([sdf(x + e, y, z) - sdf(x - e, y, z), sdf(x, y + e, z) - sdf(x, y - e, z), sdf(x, y, z + e) - sdf(x, y, z - e)]);
+    };
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (const p of prims) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], p.box[a]); hi[a] = Math.max(hi[a], p.box[a + 3]); }
+
+    const f0 = P.fore(-1), f1 = P.fore(1), hk0 = P.hock(-1), hk1 = P.hock(1), hp0 = P.hindPaw(-1), hp1 = P.hindPaw(1);
+    const BONES = {
+      root: { at: v3(0, 0, 0) },
+      body: { at: P.bones.body, parent: 'root' },
+      neck: { at: P.bones.neck, parent: 'body' },
+      head: { at: P.bones.headAt, parent: 'neck' },
+      earL: { at: addv(H, EAR_BASE(-1)), parent: 'head' },
+      earR: { at: addv(H, EAR_BASE(1)), parent: 'head' },
+      flU: { at: f0[0], parent: 'body' }, flL: { at: f0[1], parent: 'flU' },
+      frU: { at: f1[0], parent: 'body' }, frL: { at: f1[1], parent: 'frU' },
+      hlU: { at: P.bones.hip(-1), parent: 'body' }, hlL: { at: hk0[0], parent: 'hlU' },
+      hrU: { at: P.bones.hip(1), parent: 'body' }, hrL: { at: hk1[0], parent: 'hrU' }
+    };
+    for (let i = 0; i < P.tail.length - 1; i++) BONES['t' + i] = { at: P.tail[i], parent: i ? 't' + (i - 1) : 'body' };
+    const PAWS = {
+      fl: ['flL', v3(f0[3][0], 0, f0[3][2])], fr: ['frL', v3(f1[3][0], 0, f1[3][2])],
+      hl: ['hlL', v3(hp0[0][0], 0, hp0[0][2])], hr: ['hrL', v3(hp1[0][0], 0, hp1[0][2])]
+    };
+    return { name, prims, sdf, grad, lo, hi, BONES, boneNames: Object.keys(BONES), PAWS, H, tailTip: P.tail[P.tail.length - 1] };
+  }
+
+  // naive surface nets: one vertex per sign-changing cell, one quad per sign-changing edge
+  function mesh(pose, h) {
+    const { sdf, grad, lo, hi } = pose;
+    const pad = 0.05;
+    const o = [lo[0] - pad, lo[1] - pad, lo[2] - pad];
+    const nx = Math.ceil((hi[0] - lo[0] + 2 * pad) / h) + 1, ny = Math.ceil((hi[1] - lo[1] + 2 * pad) / h) + 1, nz = Math.ceil((hi[2] - lo[2] + 2 * pad) / h) + 1;
+    const F = new Float32Array(nx * ny * nz);
+    const id = (i, j, k) => i + nx * (j + ny * k);
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      F[id(i, j, k)] = sdf(o[0] + i * h, o[1] + j * h, o[2] + k * h);
+    }
+    const C = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
+    const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+    const cell = new Int32Array(nx * ny * nz).fill(-1);
+    const pos = [], val = new Float32Array(8);
+    for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      let mask = 0;
+      for (let c = 0; c < 8; c++) { val[c] = F[id(i + C[c][0], j + C[c][1], k + C[c][2])]; if (val[c] < 0) mask |= 1 << c; }
+      if (mask === 0 || mask === 255) continue;
+      let sx = 0, sy = 0, sz = 0, n = 0;
+      for (const [a, b] of E) {
+        if ((val[a] < 0) === (val[b] < 0)) continue;
+        const t = val[a] / (val[a] - val[b]);
+        sx += C[a][0] + t * (C[b][0] - C[a][0]);
+        sy += C[a][1] + t * (C[b][1] - C[a][1]);
+        sz += C[a][2] + t * (C[b][2] - C[a][2]);
+        n++;
+      }
+      cell[id(i, j, k)] = pos.length / 3;
+      pos.push(o[0] + (i + sx / n) * h, o[1] + (j + sy / n) * h, o[2] + (k + sz / n) * h);
+    }
+    for (let v = 0; v < pos.length; v += 3) {
+      for (let it = 0; it < 2; it++) {
+        const d = sdf(pos[v], pos[v + 1], pos[v + 2]);
+        const g = grad(pos[v], pos[v + 1], pos[v + 2]);
+        const step = Math.max(-h, Math.min(h, d));
+        pos[v] -= g[0] * step; pos[v + 1] -= g[1] * step; pos[v + 2] -= g[2] * step;
+      }
+    }
+    const index = [];
+    const quad = (a, b, c, d, axis, inside) => {
+      if (a < 0 || b < 0 || c < 0 || d < 0) return;
+      const Q = (q) => [pos[q * 3], pos[q * 3 + 1], pos[q * 3 + 2]];
+      const nrm = cross(sub(Q(c), Q(a)), sub(Q(d), Q(b)));
+      const want = axis.map((x) => x * (inside ? 1 : -1));
+      let q = [a, b, c, d];
+      if (dot(nrm, want) < 0) q = [a, d, c, b];
+      const e02 = sub(Q(q[0]), Q(q[2])), e13 = sub(Q(q[1]), Q(q[3]));
+      if (dot(e02, e02) < dot(e13, e13)) index.push(q[0], q[1], q[2], q[0], q[2], q[3]);
+      else index.push(q[0], q[1], q[3], q[1], q[2], q[3]);
+    };
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const inside = F[id(i, j, k)] < 0;
+      if (i < nx - 1 && j > 0 && k > 0 && inside !== (F[id(i + 1, j, k)] < 0)) {
+        quad(cell[id(i, j - 1, k - 1)], cell[id(i, j, k - 1)], cell[id(i, j, k)], cell[id(i, j - 1, k)], [1, 0, 0], inside);
+      }
+      if (j < ny - 1 && i > 0 && k > 0 && inside !== (F[id(i, j + 1, k)] < 0)) {
+        quad(cell[id(i - 1, j, k - 1)], cell[id(i, j, k - 1)], cell[id(i, j, k)], cell[id(i - 1, j, k)], [0, 1, 0], inside);
+      }
+      if (k < nz - 1 && i > 0 && j > 0 && inside !== (F[id(i, j, k + 1)] < 0)) {
+        quad(cell[id(i - 1, j - 1, k)], cell[id(i, j - 1, k)], cell[id(i, j, k)], cell[id(i - 1, j, k)], [0, 0, 1], inside);
+      }
+    }
+    return { pos, index };
+  }
+
+  // meshing and skin weights depend only on the pose and the resolution, so repeat cats share them
+  const poses = new Map(), built = new Map();
+  const poseOf = (name) => { if (!poses.has(name)) poses.set(name, buildPose(name)); return poses.get(name); };
+  // a point follows the primitives it sits closest to: up to four bones, weights summing to one
+  function skinAt(pose, x, y, z) {
+    const ds = pose.prims.map((p) => p.f(x, y, z)), m = Math.min(...ds);
+    const acc = {};
+    pose.prims.forEach((p, i) => { acc[p.bone] = (acc[p.bone] || 0) + Math.exp(-(ds[i] - m) / 0.02); });
+    const top = Object.entries(acc).sort((a, b) => b[1] - a[1]).slice(0, 4);
+    const total = top.reduce((s, e) => s + e[1], 0);
+    return top.map(([bone, w]) => [pose.boneNames.indexOf(bone), w / total]);
+  }
+  function unitCat(pose, h) {
+    const key = pose.name + '@' + h;
+    if (built.has(key)) return built.get(key);
+    const { pos, index } = mesh(pose, h);
+    const vcount = pos.length / 3;
+    const N = new Float32Array(vcount * 3);
+    const SI = new Uint16Array(vcount * 4), SW = new Float32Array(vcount * 4);
+    for (let v = 0; v < vcount; v++) {
+      const x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2];
+      const g = pose.grad(x, y, z);
+      N[v * 3] = g[0]; N[v * 3 + 1] = g[1]; N[v * 3 + 2] = g[2];
+      skinAt(pose, x, y, z).forEach(([bi, w], i) => { SI[v * 4 + i] = bi; SW[v * 4 + i] = w; });
+    }
+    const unit = { pos, index, N, SI, SW, vcount };
+    built.set(key, unit);
+    return unit;
+  }
+
+  const SKIN_VERT = (extra) => `
+    #include <common>
+    #include <skinning_pars_vertex>
+    uniform float uInflate;
+    varying vec3 vN;
+    varying vec3 vV;
+    void main() {
+      #include <beginnormal_vertex>
+      #include <skinbase_vertex>
+      #include <skinnormal_vertex>
+      #include <defaultnormal_vertex>
+      #include <begin_vertex>
+      #include <skinning_vertex>
+      ${extra}
+      #include <project_vertex>
+      vN = normalize(transformedNormal);
+      vV = -mvPosition.xyz;
+    }`;
+  const FUR_FRAG = `
+    uniform vec3 uBase; uniform vec3 uLit; uniform vec3 uGloss; uniform vec3 uRim;
+    uniform vec3 uLightDir; uniform float uRimStrength; uniform float uGlossSize;
+    varying vec3 vN;
+    varying vec3 vV;
+    void main() {
+      vec3 N = normalize(vN), V = normalize(vV);
+      vec3 L = normalize((viewMatrix * vec4(uLightDir, 0.0)).xyz);
+      vec3 U = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+      // two flat tones, one hard gloss shape and a rim that only the upward-facing edges carry
+      vec3 col = mix(uBase, uLit, smoothstep(0.2, 0.27, dot(N, L)));
+      float sp = pow(max(dot(N, normalize(L + V)), 0.0), 26.0);
+      col = mix(col, uGloss, smoothstep(uGlossSize, uGlossSize + 0.08, sp));
+      float fr = 1.0 - max(dot(N, V), 0.0);
+      col = mix(col, uRim, smoothstep(0.56, 0.66, fr) * smoothstep(0.22, 0.55, dot(N, U) * 0.5 + 0.5) * uRimStrength);
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`;
+  const FLAT_FRAG = `
+    uniform vec3 uColor;
+    void main() {
+      gl_FragColor = vec4(uColor, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`;
+  const EYE_VERT = `
+    attribute vec2 aP;
+    varying vec2 vP;
+    void main() {
+      vP = aP;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`;
+  // the eye is drawn, not modelled: p is the unit disc as the viewer facing the cat sees it
+  const EYE_FRAG = `
+    uniform vec3 uIris; uniform vec3 uIrisDark; uniform vec3 uPupilCol; uniform vec3 uLidCol; uniform vec3 uLash;
+    uniform vec2 uGaze; uniform float uPupil; uniform float uLid; uniform float uTilt; uniform float uSquint; uniform float uSide;
+    varying vec2 vP;
+    void main() {
+      vec2 p = vP;
+      float r = length(p);
+      vec3 col = mix(uIris, uIrisDark, smoothstep(0.1, 1.0, p.y) * 0.75);
+      col = mix(col, uIrisDark * 0.55, smoothstep(0.9, 0.97, r));
+      vec2 pc = p - uGaze * (1.0 - uPupil) * 0.95;
+      col = mix(col, uPupilCol, 1.0 - smoothstep(uPupil - 0.035, uPupil + 0.035, length(pc)));
+      float k = max(uPupil, 0.25);
+      col = mix(col, vec3(1.0), 1.0 - smoothstep(0.24 * k, 0.3 * k, length(pc - vec2(-0.3, 0.34) * k)));
+      col = mix(col, vec3(1.0), (1.0 - smoothstep(0.09 * k, 0.14 * k, length(pc - vec2(0.3, -0.32) * k))) * 0.8);
+      float shut = clamp(uLid, 0.0, 1.0);
+      float upper = mix(0.82, -0.28, shut) + uTilt * uSide * p.x - 0.28 * p.x * p.x;
+      float lower = mix(-1.3, -0.28, max(shut, uSquint)) + 0.3 * p.x * p.x * (1.0 - shut) - 0.28 * p.x * p.x * shut;
+      float lid = max(smoothstep(-0.02, 0.02, p.y - upper), smoothstep(-0.02, 0.02, lower - p.y));
+      col = mix(col, uLidCol, lid);
+      float seam = (1.0 - smoothstep(0.035, 0.075, abs(p.y - upper))) * smoothstep(0.75, 0.98, shut);
+      col = mix(col, uLash, seam * (1.0 - smoothstep(0.8, 0.95, abs(p.x))));
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`;
+
+  return function createVoidCatToon(THREE, options = {}) {
+    const {
+      scale = 2,
+      pose: poseName = 'stand',
+      resolution = 0.011,
+      castShadow = true,
+      whiskers = true,
+      outline: outlineOptions = {},
+      fur: furOptions = {},
+      eyes: eyeOptions = {},
+      light = [-0.45, 0.8, 0.4]
+    } = options;
+    const pose = poseOf(POSES[poseName] ? poseName : 'stand');
+    const furSpec = { color: '#0c0b11', lit: '#1b1a25', gloss: '#565a76', glossSize: 0.72, rim: '#474a66', rimStrength: 1, ...furOptions };
+    const eyeSpec = { iris: '#f6d02c', irisDark: '#b98f14', pupil: '#07060a', lash: '#3d3c4f', pupilSize: 0.56, ...eyeOptions };
+    const lineSpec = { color: '#030206', width: 0.011, ...outlineOptions };
+    const S = scale, H = pose.H, BONES = pose.BONES, boneNames = pose.boneNames;
+    const col = (c) => ({ value: new THREE.Color(c) });
+    const TAU = Math.PI * 2;
+
+    const bones = {};
+    for (const name of boneNames) {
+      const b = new THREE.Bone();
+      b.name = name;
+      const spec = BONES[name], par = spec.parent ? BONES[spec.parent].at : [0, 0, 0];
+      b.position.set((spec.at[0] - par[0]) * S, (spec.at[1] - par[1]) * S, (spec.at[2] - par[2]) * S);
+      bones[name] = b;
+      if (spec.parent) bones[spec.parent].add(b);
+    }
+    const rest = {};
+    for (const name of boneNames) rest[name] = bones[name].position.clone();
+    const skeleton = new THREE.Skeleton(boneNames.map((n) => bones[n]));
+
+    const unit = unitCat(pose, resolution);
+    let height = 0;
+    for (let v = 1; v < unit.pos.length; v += 3) height = Math.max(height, unit.pos[v] * S);
+    const PA = new Float32Array(unit.vcount * 3);
+    for (let i = 0; i < PA.length; i++) PA[i] = unit.pos[i] * S;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(PA, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(unit.N.slice(), 3));
+    geometry.setAttribute('skinIndex', new THREE.BufferAttribute(unit.SI.slice(), 4));
+    geometry.setAttribute('skinWeight', new THREE.BufferAttribute(unit.SW.slice(), 4));
+    geometry.setIndex(unit.index);
+
+    const lightDir = new THREE.Vector3(light[0], light[1], light[2]).normalize();
+    const fur = new THREE.ShaderMaterial({
+      uniforms: {
+        uBase: col(furSpec.color), uLit: col(furSpec.lit), uGloss: col(furSpec.gloss), uRim: col(furSpec.rim),
+        uLightDir: { value: lightDir }, uRimStrength: { value: furSpec.rimStrength }, uGlossSize: { value: furSpec.glossSize },
+        uInflate: { value: 0 }
+      },
+      vertexShader: SKIN_VERT(''), fragmentShader: FUR_FRAG
+    });
+    const ink = new THREE.ShaderMaterial({
+      uniforms: { uColor: col(lineSpec.color), uInflate: { value: lineSpec.width * S } },
+      vertexShader: SKIN_VERT('transformed += normalize(objectNormal) * uInflate;'), fragmentShader: FLAT_FRAG,
+      side: THREE.BackSide
+    });
+
+    const group = new THREE.Group();
+    const skinned = new THREE.SkinnedMesh(geometry, fur);
+    skinned.add(bones.root);
+    skinned.bind(skeleton);
+    skinned.castShadow = castShadow;
+    skinned.frustumCulled = false;
+    group.add(skinned);
+    let hull = null;
+    if (lineSpec.width > 0) {
+      hull = new THREE.SkinnedMesh(geometry, ink);
+      hull.bind(skeleton, skinned.bindMatrix);
+      hull.frustumCulled = false;
+      group.add(hull);
+    }
+
+    // everything on the face rides the head bone, placed by walking the field in from the front;
+    // y and z are head-local and scale with the head
+    const headAt = BONES.head.at;
+    const onFace = (y, z, lift = 0) => {
+      const py = H[1] + y * HS, pz = z * HS;
+      let x = H[0] + 0.6;
+      while (x > H[0] - 0.1 && pose.sdf(x, py, pz) > 0) x -= 0.004;
+      let a = x, b = x + 0.004;
+      for (let i = 0; i < 12; i++) { const m = (a + b) / 2; if (pose.sdf(m, py, pz) > 0) b = m; else a = m; }
+      const n = pose.grad(a, py, pz);
+      return { p: [a + n[0] * lift, py + n[1] * lift, pz + n[2] * lift], n };
+    };
+    // drop a point onto the surface along -n, then lift it off by a hair
+    const snap = (p, n, lift) => {
+      let a = 0.06, b = 0.06;
+      while (a > -0.12 && pose.sdf(p[0] + n[0] * a, p[1] + n[1] * a, p[2] + n[2] * a) > 0) { b = a; a -= 0.003; }
+      for (let i = 0; i < 10; i++) { const m = (a + b) / 2; if (pose.sdf(p[0] + n[0] * m, p[1] + n[1] * m, p[2] + n[2] * m) > 0) b = m; else a = m; }
+      const q = [p[0] + n[0] * a, p[1] + n[1] * a, p[2] + n[2] * a], g = pose.grad(q[0], q[1], q[2]);
+      return [q[0] + g[0] * lift, q[1] + g[1] * lift, q[2] + g[2] * lift];
+    };
+    const local = (p) => new THREE.Vector3((p[0] - headAt[0]) * S, (p[1] - headAt[1]) * S, (p[2] - headAt[2]) * S);
+
+    // the eyes are painted on the face: a disc laid over the head's own surface, drawn by a shader
+    const eyes = [], eyeMats = [];
+    for (const s of [-1, 1]) {
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uIris: col(eyeSpec.iris), uIrisDark: col(eyeSpec.irisDark), uPupilCol: col(eyeSpec.pupil), uLidCol: col(furSpec.color), uLash: col(eyeSpec.lash),
+          uGaze: { value: new THREE.Vector2(0, 0) }, uPupil: { value: eyeSpec.pupilSize }, uLid: { value: 0 }, uTilt: { value: 0 }, uSquint: { value: 0 },
+          uSide: { value: -s }
+        },
+        vertexShader: EYE_VERT, fragmentShader: EYE_FRAG
+      });
+      const at = onFace(-0.03, 0.102 * s);
+      const n = at.n;
+      const ex = norm(cross([0, 1, 0], n)), ey = cross(n, ex);
+      const RX = 0.079 * HS, RY = 0.086 * HS, RINGS = 8, SEG = 40;
+      const pos = [], aP = [], idx = [];
+      const put = (u, v) => {
+        const q = snap([at.p[0] + ex[0] * u * RX + ey[0] * v * RY, at.p[1] + ex[1] * u * RX + ey[1] * v * RY, at.p[2] + ex[2] * u * RX + ey[2] * v * RY], n, 0.004);
+        const l = local(q);
+        pos.push(l.x, l.y, l.z); aP.push(u, v);
+      };
+      put(0, 0);
+      for (let r = 1; r <= RINGS; r++) for (let k = 0; k < SEG; k++) { const th = TAU * k / SEG; put(Math.cos(th) * r / RINGS, Math.sin(th) * r / RINGS); }
+      for (let k = 0; k < SEG; k++) idx.push(0, 1 + k, 1 + (k + 1) % SEG);
+      for (let r = 1; r < RINGS; r++) for (let k = 0; k < SEG; k++) {
+        const i0 = 1 + (r - 1) * SEG + k, i1 = 1 + (r - 1) * SEG + (k + 1) % SEG, j0 = i0 + SEG, j1 = i1 + SEG;
+        idx.push(i0, j0, j1, i0, j1, i1);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('aP', new THREE.Float32BufferAttribute(aP, 2));
+      g.setIndex(idx);
+      mat.side = THREE.DoubleSide;
+      const e = new THREE.Mesh(g, mat);
+      bones.head.add(e);
+      eyes.push(e);
+      eyeMats.push(mat);
+    }
+
+    // rose ear linings: the front face of each ear pyramid drawn in a little, laid on the ear's
+    // surface and skinned like it, so a flicked ear takes its lining along
+    const earMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    const ears = {};
+    for (const s of [-1, 1]) {
+      const [A, B0, B1] = EAR(s).map((p) => addv(H, p));
+      let n = norm(cross(sub(B0, A), sub(B1, A)));
+      if (n[0] < 0) n = [-n[0], -n[1], -n[2]];
+      const cen = [(A[0] + B0[0] + B1[0]) / 3, (A[1] + B0[1] + B1[1]) / 3 - 0.014, (A[2] + B0[2] + B1[2]) / 3];
+      const corner = (p, k) => [cen[0] + (p[0] - cen[0]) * k, cen[1] + (p[1] - cen[1]) * k, cen[2] + (p[2] - cen[2]) * k];
+      const T = [corner(A, 0.66), corner(B0, 0.6), corner(B1, 0.6)];
+      const ND = 6, pos = [], colr = [], si = [], sw = [], idx = [], at = {};
+      const hiC = new THREE.Color('#dc8f99'), loC = new THREE.Color('#8f4c5d');
+      for (let i = 0; i <= ND; i++) for (let j = 0; j <= ND - i; j++) {
+        const a = 1 - (i + j) / ND, b = i / ND, c = j / ND;
+        const q = snap([T[0][0] * a + T[1][0] * b + T[2][0] * c, T[0][1] * a + T[1][1] * b + T[2][1] * c, T[0][2] * a + T[1][2] * b + T[2][2] * c], n, 0.004);
+        at[i + ',' + j] = pos.length / 3;
+        pos.push(q[0] * S, q[1] * S, q[2] * S);
+        const cc = loC.clone().lerp(hiC, Math.pow(a, 0.7));
+        colr.push(cc.r, cc.g, cc.b);
+        const w = skinAt(pose, q[0], q[1], q[2]);
+        for (let k = 0; k < 4; k++) { si.push(w[k] ? w[k][0] : 0); sw.push(w[k] ? w[k][1] : 0); }
+      }
+      for (let i = 0; i < ND; i++) for (let j = 0; j < ND - i; j++) {
+        idx.push(at[i + ',' + j], at[(i + 1) + ',' + j], at[i + ',' + (j + 1)]);
+        if (j < ND - i - 1) idx.push(at[(i + 1) + ',' + j], at[(i + 1) + ',' + (j + 1)], at[i + ',' + (j + 1)]);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
+      g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+      g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+      g.setIndex(idx);
+      const lining = new THREE.SkinnedMesh(g, earMat);
+      lining.bind(skeleton, skinned.bindMatrix);
+      lining.frustumCulled = false;
+      group.add(lining);
+      ears[s < 0 ? 'earL' : 'earR'] = lining;
+    }
+
+    const noseMat = new THREE.MeshBasicMaterial({ color: '#dc8a94' });
+    const noseAt = onFace(-0.052, 0);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), noseMat);
+    nose.position.copy(local(noseAt.p));
+    nose.scale.set(0.014 * HS * S, 0.017 * HS * S, 0.027 * HS * S);
+    bones.head.add(nose);
+
+    const lineSegs = (polylines, material) => {
+      const pts = [];
+      for (const line of polylines) for (let i = 0; i < line.length - 1; i++) pts.push(line[i], line[i + 1]);
+      const seg = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), material);
+      bones.head.add(seg);
+      return seg;
+    };
+    const mouthMat = new THREE.LineBasicMaterial({ color: '#5b5a70' });
+    const mouth = [];
+    mouth.push([local(onFace(-0.066, 0, 0.004).p), local(onFace(-0.088, 0, 0.004).p)]);
+    for (const s of [-1, 1]) {
+      const arc = [];
+      for (let i = 0; i <= 6; i++) { const u = i / 6; arc.push(local(onFace(-0.088 - 0.016 * Math.sin(u * Math.PI) + 0.006 * u, s * 0.045 * u, 0.004).p)); }
+      mouth.push(arc);
+    }
+    lineSegs(mouth, mouthMat);
+    let whiskerMat = null;
+    if (whiskers) {
+      whiskerMat = new THREE.LineBasicMaterial({ color: '#f4f1f8', transparent: true, opacity: 0.9 });
+      const hairs = [];
+      const hair = (rootP, dir, len, droop) => {
+        const root = local(rootP), d = new THREE.Vector3(dir[0], dir[1], dir[2]).normalize(), line = [];
+        for (let k = 0; k <= 6; k++) { const u = k / 6; const p = root.clone().addScaledVector(d, u * len * S); p.y -= u * u * droop * S; line.push(p); }
+        hairs.push(line);
+      };
+      for (const s of [-1, 1]) {
+        for (let i = 0; i < 3; i++) hair(onFace(-0.07 - i * 0.016, 0.085 * s, 0.002).p, [0.22, 0.12 - i * 0.13, s], 0.19 - i * 0.012, 0.02);
+        for (let i = 0; i < 2; i++) hair(onFace(0.085, (0.085 + i * 0.04) * s, 0.002).p, [0.35, 1, (0.1 + i * 0.3) * s], 0.07, -0.004);
+      }
+      lineSegs(hairs, whiskerMat);
+    }
+
+    const pawTips = {};
+    for (const [paw, [boneName, at]] of Object.entries(pose.PAWS)) {
+      const tip = new THREE.Object3D();
+      const b = BONES[boneName].at;
+      tip.position.set((at[0] - b[0]) * S, (at[1] - b[1]) * S, (at[2] - b[2]) * S);
+      bones[boneName].add(tip);
+      pawTips[paw] = tip;
+    }
+    const tailCount = boneNames.filter((n) => /^t\d$/.test(n)).length;
+    const lastTail = 't' + (tailCount - 1);
+    const tailTip = new THREE.Object3D();
+    tailTip.position.set((pose.tailTip[0] - BONES[lastTail].at[0]) * S, (pose.tailTip[1] - BONES[lastTail].at[1]) * S, (pose.tailTip[2] - BONES[lastTail].at[2]) * S);
+    bones[lastTail].add(tailTip);
+
+    const cat = {
+      group, mesh: skinned, outline: hull, skeleton, bones, geometry, eyes, ears, nose, pawTips, tailTip, height, scale: S, pose: pose.name,
+      materials: { fur, ink, eyes: eyeMats, ear: earMat, nose: noseMat, mouth: mouthMat, whisker: whiskerMat },
+      boneNames: boneNames.slice(),
+      sdf: (x, y, z) => pose.sdf(x / S, y / S, z / S) * S,
+      restPose() {
+        for (const name of boneNames) { bones[name].rotation.set(0, 0, 0); bones[name].scale.set(1, 1, 1); bones[name].position.copy(rest[name]); }
+        for (const m of eyeMats) { m.uniforms.uGaze.value.set(0, 0); m.uniforms.uPupil.value = eyeSpec.pupilSize; m.uniforms.uLid.value = 0; m.uniforms.uTilt.value = 0; m.uniforms.uSquint.value = 0; }
+        return cat;
+      },
+      // yaw turns the face toward the cat's left (+) or right (-); pitch lifts (+) or lowers (-) it
+      setLook(yaw = 0, pitch = 0, tilt = 0) {
+        bones.neck.rotation.set(0, yaw * 0.4, pitch * 0.4);
+        bones.head.rotation.set(tilt, yaw * 0.6, pitch * 0.6);
+        return cat;
+      },
+      // where the pupils sit in the eye, -1..1 as the viewer facing the cat sees it (x right, y up)
+      setGaze(x = 0, y = 0) {
+        for (const m of eyeMats) m.uniforms.uGaze.value.set(x, y);
+        return cat;
+      },
+      // 0.3 is a wary dot of attention, 0.6 the resting kitten, 0.85 all pupil
+      setPupil(size = eyeSpec.pupilSize) {
+        for (const m of eyeMats) m.uniforms.uPupil.value = size;
+        return cat;
+      },
+      // 0 open, 1 shut
+      setBlink(amount = 0) {
+        for (const m of eyeMats) m.uniforms.uLid.value = amount;
+        return cat;
+      },
+      // tilt > 0 slants the upper lids down toward the nose (a glare), < 0 lifts them (worry);
+      // squint raises the lower lids (0..1; with a half blink it is a smile)
+      setLids({ tilt = 0, squint = 0 } = {}) {
+        for (const m of eyeMats) { m.uniforms.uTilt.value = tilt; m.uniforms.uSquint.value = squint; }
+        return cat;
+      },
+      // back > 0 lays an ear back, out > 0 swivels it outward
+      setEars(left = {}, right = left) {
+        bones.earL.rotation.set(-(left.out || 0) * 0.6, -(left.out || 0), left.back || 0);
+        bones.earR.rotation.set((right.out || 0) * 0.6, (right.out || 0), right.back || 0);
+        return cat;
+      },
+      // a lazy sway down the tail bones; whole cycles per loop keep a loop seamless
+      swayTail(t, { loop = 60, yawCycles = 12, pitchCycles = 8, amount = 1 } = {}) {
+        for (let i = 0; i < tailCount; i++) {
+          const k = 0.4 + 0.6 * i / (tailCount - 1);
+          bones['t' + i].rotation.set(0,
+            amount * 0.13 * k * Math.sin(TAU * t * yawCycles / loop - i * 0.7),
+            amount * 0.07 * k * Math.sin(TAU * t * pitchCycles / loop - i * 0.5));
+        }
+        return cat;
+      },
+      // the direction the light comes from, in world space; the gloss and the lit tone follow it
+      setLight(x, y, z) {
+        lightDir.set(x, y, z).normalize();
+        return cat;
+      }
+    };
+    return cat;
+  };
+})();
+// @asset-end voidCatToon@1
+// @asset-begin monotoneKeys@1
+// monotoneKeys v1: shape-preserving keyframe curves (monotone cubic Hermite, Fritsch-Carlson).
+// Between two keys the curve never overshoots them, so a camera keyed above the ground never
+// dips under it and a value keyed at 0 never goes negative. With `periodic` (first key == last
+// key) both ends share one slope, so a loop has no kink at the seam.
+// Banked from draft 1792452885287_c09b5426 (camera, slice heights and walk paths).
+const monotoneKeys = (() => {
+  const clamp01 = (x) => Math.max(0, Math.min(1, x));
+  // one channel: xs ascending, ys the values at those xs
+  function curve(xs, ys, periodic = false) {
+    const n = xs.length, d = [], m = new Array(n);
+    for (let i = 0; i < n - 1; i++) d.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
+    m[0] = d[0]; m[n - 1] = d[n - 2];
+    if (periodic) m[0] = m[n - 1] = d[n - 2] * d[0] <= 0 ? 0 : (d[n - 2] + d[0]) / 2;
+    for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+    for (let i = 0; i < n - 1; i++) {
+      if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+      const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+      if (s > 9) { const k = 3 / Math.sqrt(s); m[i] = k * a * d[i]; m[i + 1] = k * b * d[i]; }
+    }
+    return (x) => {
+      let i = 0;
+      while (i < n - 2 && x > xs[i + 1]) i++;
+      const h = xs[i + 1] - xs[i], u = clamp01((x - xs[i]) / h);
+      const h00 = 2 * u ** 3 - 3 * u * u + 1, h10 = u ** 3 - 2 * u * u + u, h01 = -2 * u ** 3 + 3 * u * u, h11 = u ** 3 - u * u;
+      return h00 * ys[i] + h10 * h * m[i] + h01 * ys[i + 1] + h11 * h * m[i + 1];
+    };
+  }
+  // many channels from rows of [t, v1, v2, ...]; returns t => [v1, v2, ...]
+  function tracks(rows, { periodic = false } = {}) {
+    const ts = rows.map((r) => r[0]);
+    const channels = rows[0].slice(1).map((_, c) => curve(ts, rows.map((r) => r[c + 1]), periodic));
+    return (t) => channels.map((f) => f(t));
+  }
+  return { curve, tracks };
+})();
+// @asset-end monotoneKeys@1
+
+const DURATION = 45;
+// The film's clock, the cat's path and footsteps, the light each paw leaves, and the notes.
+// Built once from constants; every query afterwards is a pure function of absolute time.
+function buildChoreography(MK) {
+  const BPM = 80, BEAT = 60 / BPM, BAR = 4 * BEAT, DURATION = 45, S16 = BEAT / 4;
+  const T = (bar, beat = 1, s16 = 0) => ((bar - 1) * 4 + (beat - 1)) * BEAT + s16 * S16;
+  const clamp01 = (x) => Math.max(0, Math.min(1, x));
+  const smooth = (a, b, x) => { const u = clamp01((x - a) / (b - a)); return u * u * (3 - 2 * u); };
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const TAU = Math.PI * 2;
+
+  // paw rest offsets in the cat's own frame (x forward, z to its right), from voidCatToon 'stand'
+  const PAW = { fl: [0.25, -0.17], fr: [0.25, 0.17], hl: [-0.53, -0.2], hr: [-0.53, 0.2] };
+  const LEGS = ['fl', 'fr', 'hl', 'hr'];
+  const FRONT = { fl: true, fr: true, hl: false, hr: false };
+
+  // ---------------- root path: a table sampled at 480 Hz ----------------
+  const RATE = 480, N = DURATION * RATE + 1;
+  const RX = new Float64Array(N), RZ = new Float64Array(N), RY = new Float64Array(N), RYAW = new Float64Array(N);
+  const plan = [];
+  // a travel segment: speed ramps up and down, z eases, yaw follows
+  const seg = (t0, t1, spec) => plan.push({ t0, t1, ...spec });
+  const W = { walk: 0.693, run: 4.0 };
+  seg(0, 8.4, { kind: 'hold' });
+  seg(8.4, 8.85, { kind: 'jump', dx: 0.12, dz: 1.15, apex: 0.62, hang: 0.25 });
+  seg(8.85, 14.43, { kind: 'hold' });
+  seg(14.43, 21.0, { kind: 'travel', v: W.walk, up: 0.55, down: 0.75, dz: -0.05 });
+  seg(21.0, 22.125, { kind: 'hold' });
+  seg(22.125, 22.5, { kind: 'jump', dx: 1.42, dz: -0.08, apex: 0.48, hang: 0.2 });
+  seg(22.5, 26.0, { kind: 'hold' });
+  seg(26.0, 26.75, { kind: 'travel', v: 0.62, up: 0.3, down: 0.35, dz: 0 });
+  seg(26.75, 28.5, { kind: 'hold' });
+  seg(28.5, 33.86, { kind: 'travel', v: W.run, up: 0.75, down: 0.0, dz: -0.85 });
+  seg(33.86, 34.5, { kind: 'jump', dx: 2.35, dz: -0.05, apex: 0.95, hang: 0.3 });
+  seg(34.5, 34.86, { kind: 'skid', v0: 2.6 });
+  seg(34.86, 35.5, { kind: 'hold' });
+  seg(35.5, 36.95, { kind: 'turn', yaw: -Math.PI, pivot: -0.14 });
+  seg(36.95, DURATION, { kind: 'hold' });
+
+  let x = 0, z = 0, yaw = 0;
+  let segStart = null;
+  for (let i = 0; i < N; i++) {
+    const t = i / RATE;
+    const s = plan.find((p) => t >= p.t0 && t < p.t1) || plan[plan.length - 1];
+    if (segStart !== s) { segStart = s; s.x0 = x; s.z0 = z; s.yaw0 = yaw; }
+    let y = 0;
+    if (s.kind === 'travel') {
+      const v = s.v * smooth(s.t0, s.t0 + s.up, t) * (s.down > 0 ? 1 - smooth(s.t1 - s.down, s.t1, t) : 1);
+      if (i > 0) x += v / RATE;
+      z = s.z0 + s.dz * smooth(s.t0, s.t1, t);
+    } else if (s.kind === 'jump') {
+      const u = clamp01((t - s.t0) / (s.t1 - s.t0));
+      // linger at the apex: warp the clock toward the middle
+      const w = u + s.hang * Math.sin(TAU * u) / TAU * -1;
+      x = s.x0 + s.dx * w; z = s.z0 + s.dz * w;
+      y = s.apex * 4 * w * (1 - w);
+    } else if (s.kind === 'skid') {
+      const u = clamp01((t - s.t0) / (s.t1 - s.t0));
+      x = s.x0 + s.v0 * (s.t1 - s.t0) * (u - 0.5 * u * u);
+    } else if (s.kind === 'turn') {
+      const u = smooth(s.t0, s.t1, t);
+      const cx = s.x0 + s.pivot * Math.cos(s.yaw0), cz = s.z0 - s.pivot * Math.sin(s.yaw0) * -1;
+      yaw = lerp(s.yaw0, s.yaw, u);
+      // keep the point `pivot` along the spine fixed while the body swings round it
+      x = s.x0 + s.pivot * Math.cos(s.yaw0) - s.pivot * Math.cos(yaw);
+      z = s.z0 - s.pivot * Math.sin(s.yaw0) + s.pivot * Math.sin(yaw);
+    }
+    RX[i] = x; RZ[i] = z; RY[i] = y; RYAW[i] = yaw;
+  }
+  const sample = (arr, t) => {
+    const f = clamp01(t / DURATION) * (N - 1), i = Math.min(N - 2, Math.floor(f)), u = f - i;
+    return arr[i] + (arr[i + 1] - arr[i]) * u;
+  };
+  const root = (t) => ({ x: sample(RX, t), z: sample(RZ, t), y: sample(RY, t), yaw: sample(RYAW, t) });
+  const rootVel = (t) => { const a = root(t - 0.02), b = root(t + 0.02); return { vx: (b.x - a.x) / 0.04, vz: (b.z - a.z) / 0.04 }; };
+  // where a paw rests under the cat at time t (world x, z)
+  const ideal = (leg, t) => {
+    const r = root(t), [px, pz] = PAW[leg], c = Math.cos(r.yaw), s = Math.sin(r.yaw);
+    return [r.x + px * c + pz * s, r.z - px * s + pz * c];
+  };
+
+  // ---------------- step chart ----------------
+  // each step: leg, up (lift-off), down (touch), kind, and how far ahead the paw aims
+  const steps = [];
+  const step = (leg, up, down, kind, opt = {}) => steps.push({ leg, up, down, kind, ...opt });
+  // the startle: every paw leaves together and lands together
+  for (const leg of LEGS) step(leg, FRONT[leg] ? 8.36 : 8.42, FRONT[leg] ? 8.86 : 8.9, 'hop', { la: 0, lift: 0.0 });
+  // the wet paw: up after the landing, held, shaken, lowered slowly onto the sand
+  step('fr', 9.05, T(5, 3), 'hold', { la: 0, aim: [0.30, 0.0] });
+  // the walk: lateral sequence, cycle of two beats, front paws on every beat
+  const WALK_T0 = T(6, 1), CYC = 2 * BEAT, SWING = 0.38 * CYC;
+  const walkOrder = [['fr', 0], ['hl', 0.25], ['fl', 0.5], ['hr', 0.75]];
+  for (let n = 0; n < 4; n++) {
+    for (const [leg, off] of walkOrder) {
+      const down = WALK_T0 + (n + off) * CYC;
+      if (down > 20.7) continue;
+      step(leg, down - SWING, down, 'walk', { la: 0.31 * CYC, lift: 0.1 });
+    }
+  }
+  // the walk ends: the paws that still trail come in under the body
+  step('fl', 20.25 + 0.05, 20.25 + 0.42, 'settle', { la: 0 });
+  step('hl', 20.55, 20.95, 'settle', { la: 0 });
+  step('hr', 20.62, 21.0, 'settle', { la: 0 });
+  step('fr', 20.7, 21.05, 'settle', { la: 0 });
+  // the pounce: front paws reach and land together on beat 3, hind paws follow
+  step('fl', 22.0, T(8, 3), 'pounce', { la: 0, lift: 0.3 });
+  step('fr', 22.0, T(8, 3), 'pounce', { la: 0, lift: 0.3 });
+  step('hl', 22.15, T(8, 3) + 0.13, 'pounceHind', { la: 0, lift: 0.15 });
+  step('hr', 22.15, T(8, 3) + 0.14, 'pounceHind', { la: 0, lift: 0.15 });
+  // the stomp: both front paws up and down again on the very same spots
+  step('fl', 23.45, T(9, 1), 'stomp', { same: true, lift: 0.34 });
+  step('fr', 23.45, T(9, 1), 'stomp', { same: true, lift: 0.34 });
+  // one paw onto fresh sand, the others follow it in
+  step('fr', 25.95, T(9, 4), 'fresh', { la: 0.35, lift: 0.18 });
+  step('fl', 26.35, 26.7, 'settleFresh', { la: 0 });
+  step('hr', 26.5, 26.85, 'settleFresh', { la: 0 });
+  step('hl', 26.6, 26.95, 'settleFresh', { la: 0 });
+  // the run: rotary gallop, two strides a beat; hind pair on one sixteenth, front pair on the next
+  const RUN_T0 = T(10, 3), STRIDE = 2 * S16;
+  for (let k = 0; k <= 14; k++) {
+    const s0 = RUN_T0 + k * STRIDE;
+    const st = 0.11;
+    const pairs = [['hl', 0.0], ['hr', 0.022], ['fr', S16 - 0.011], ['fl', S16 + 0.011]];
+    for (const [leg, off] of pairs) {
+      const down = s0 + off;
+      if (FRONT[leg] && k === 14) continue;   // the leap: front paws are already reaching
+      step(leg, down - (STRIDE - st), down, k === 0 ? 'runFirst' : 'run', { la: st * 0.5, lift: FRONT[leg] ? 0.32 : 0.26, stance: st });
+    }
+  }
+  // the leap over the surge and the landing, front first
+  step('fl', 33.67, T(12, 3) - 0.0, 'leap', { la: 0, lift: 0.0 });
+  step('fr', 33.69, T(12, 3) + 0.02, 'leap', { la: 0, lift: 0.0 });
+  step('hl', 33.86, T(12, 3) + 0.12, 'leapHind', { la: 0, lift: 0.0 });
+  step('hr', 33.87, T(12, 3) + 0.14, 'leapHind', { la: 0, lift: 0.0 });
+  // turning round: eight short steps on sixteenths while the body swings through the camera side
+  const turnSteps = [['fr', 0], ['hl', 1], ['fl', 2], ['hr', 3], ['fr', 4], ['hl', 5], ['fl', 6], ['hr', 7]];
+  const TURN_T0 = T(12, 4, 2);
+  for (const [leg, k] of turnSteps) {
+    const down = TURN_T0 + k * S16;
+    step(leg, down - 0.16, down, 'turn', { la: k < 4 ? 0.0 : 0.0, lift: 0.14, aimAt: k < 4 ? TURN_T0 + 3.5 * S16 : 36.95 });
+  }
+  steps.sort((a, b) => a.down - b.down);
+
+  // planted positions: computed in time order so a step can refer to where the paw was
+  const planted = {};
+  for (const leg of LEGS) planted[leg] = [{ t: -1, pos: ideal(leg, 0) }];
+  const legSteps = { fl: [], fr: [], hl: [], hr: [] };
+  for (const s of steps) {
+    const prev = planted[s.leg][planted[s.leg].length - 1].pos;
+    let pos;
+    if (s.same) pos = prev.slice();
+    else if (s.aimAt) pos = ideal(s.leg, s.aimAt);
+    else {
+      pos = ideal(s.leg, s.down + (s.la || 0));
+      if (s.aim) { const r = root(s.down), c = Math.cos(r.yaw), sn = Math.sin(r.yaw); pos = [pos[0] + s.aim[0] * c + s.aim[1] * sn, pos[1] - s.aim[0] * sn + s.aim[1] * c]; }
+    }
+    s.from = prev; s.pos = pos;
+    planted[s.leg].push({ t: s.down, pos });
+    legSteps[s.leg].push(s);
+  }
+
+  // ---------------- waves ----------------
+  // zB: break line, h: height, shore: still-water line, tB0/x0: where and when the break starts,
+  // vR/vL: how fast it peels right/left, boreV: whitewater speed, runV0/runDec: swash run-up
+  const WAVES = [
+    { zB: -16, h: 2.4, shore: -6, tB0: -5.425, x0: -20, vR: 4, vL: 30, boreV: 2.0, runV0: 2.585, runDec: 0.522, glow: 1.0 },
+    { zB: -20, h: 1.4, shore: -6, tB0: 11.5, x0: 6, vR: 5, vL: 5, boreV: 3.0, runV0: 2.2, runDec: 0.9, glow: 0.6 },
+    { zB: -18, h: 1.6, shore: -6, tB0: 17.6, x0: -1, vR: 6, vL: 8, boreV: 3.0, runV0: 2.4, runDec: 0.9, glow: 0.65 },
+    { zB: -15, h: 3.0, shore: -6, tB0: T(10, 3), x0: 3.5, vR: 4.0, vL: 14, boreV: 3.0, runV0: 3.0, runDec: 1.4, glow: 1.25 },
+    { zB: -19, h: 1.4, shore: -6, tB0: 38.0, x0: 26, vR: 5, vL: 5, boreV: 3.0, runV0: 2.0, runDec: 0.9, glow: 0.55 },
+  ];
+
+  const breakTime = (w, xx) => w.tB0 + Math.max(0, xx - w.x0) / w.vR + Math.max(0, w.x0 - xx) / w.vL;
+  // the swash front of wave w at x and t (world z), or null before it arrives
+  const jag = (xx, k) => 0.22 * Math.sin(0.83 * xx + 1.9 * k) + 0.12 * Math.sin(2.17 * xx + 0.7 * k + 1.3);
+  const swashFront = (k, xx, t) => {
+    const w = WAVES[k];
+    const ts = breakTime(w, xx) + (w.shore - w.zB) / w.boreV, tau = t - ts;
+    if (tau < 0) return null;
+    const tmax = w.runV0 / w.runDec, runMax = 0.5 * w.runV0 * tmax;
+    const front = tau < tmax ? w.runV0 * tau - 0.5 * w.runDec * tau * tau : Math.max(0, runMax - 0.35 * w.runDec * (tau - tmax) ** 2);
+    return { z: w.shore + front + 0.5 * jag(xx, k), tau, tmax, rising: tau < tmax };
+  };
+  const crestGlow = (k, xx, t) => {
+    const w = WAVES[k], age = t - breakTime(w, xx);
+    const on = smooth(-0.45, 0.25, age), a = Math.max(age, 0);
+    return w.glow * (on * (1.5 * Math.exp(-a / 0.45) + 0.55 * Math.exp(-a / 1.8)) + 0.12 * smooth(-2.5, 0, age) * (1 - on));
+  };
+
+  // ---------------- light: every touch of wet sand is a contact ----------------
+  // the sand holds a finite charge: a paw on a spot that has already flashed gets almost nothing
+  const AMP = { hop: 0.85, hold: 1.25, walk: 1.0, settle: 0.7, pounce: 1.65, pounceHind: 0.8, stomp: 1.5, fresh: 1.2,
+    settleFresh: 0.7, runFirst: 0.95, run: 0.95, leap: 1.45, leapHind: 1.0, turn: 0.75 };
+  const contacts = [];
+  const WET_Z = 2.3;
+  const charge = (x, zz, t) => {
+    let c = 1;
+    for (const k of contacts) {
+      if (k.t >= t - 1e-6) continue;
+      const d = Math.hypot(k.x - x, k.z - zz);
+      const ovl = clamp01((0.21 - d) / 0.12);
+      c *= 1 - 0.94 * ovl;
+    }
+    return c;
+  };
+  const addContact = (t, x, zz, yaw, kind, amp, size = 0.3, leg = '') => {
+    const wet = zz < WET_Z ? 1 : 0;
+    const a = amp * charge(x, zz, t) * wet;
+    contacts.push({ t, x, z: zz, yaw, kind, amp: a, base: amp, size, leg });
+  };
+  // the swash reaches the paws: a ring of light round each one
+  for (const leg of LEGS) {
+    const p = ideal(leg, 8.0), lift = steps.find((q) => q.leg === leg && q.kind === 'hop').up;
+    for (let t = 6; t < lift; t += 0.005) {
+      const f = swashFront(0, p[0], t);
+      if (f && f.rising && f.z >= p[1]) { addContact(t, p[0], p[1], 0, 'splash', 1.1, 0.42, leg); break; }
+    }
+  }
+  for (const s of steps) {
+    const r = root(s.down);
+    addContact(s.down, s.pos[0], s.pos[1], r.yaw, s.kind, AMP[s.kind] ?? 0.8, FRONT[s.leg] ? 0.34 : 0.33, s.leg);
+  }
+  // the skid: each front paw drags a short smear of light
+  for (const leg of ['fl', 'fr']) {
+    const s = legSteps[leg].find((q) => q.kind === 'leap');
+    for (let k = 1; k <= 5; k++) {
+      const t = s.down + k * 0.06;
+      const r0 = root(s.down), r1 = root(t);
+      addContact(t, s.pos[0] + (r1.x - r0.x), s.pos[1] + (r1.z - r0.z), r1.yaw, 'skid', 0.55, 0.27, leg);
+    }
+  }
+  contacts.sort((a, b) => a.t - b.t);
+
+  // ---------------- droplets from the shaken paw ----------------
+  const SHAKES = [T(4, 3), T(4, 3, 1), T(4, 3, 2)];
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const drops = [];
+  for (const ts of SHAKES) {
+    for (let i = 0; i < 9; i++) {
+      const ang = -0.9 + 2.4 * rnd(), sp = 0.9 + 1.5 * rnd();
+      drops.push({ t: ts + 0.03 * rnd(), vx: Math.cos(ang) * sp, vy: 0.9 + 1.7 * rnd(), vz: 0.35 + 1.1 * rnd() + Math.sin(ang) * 0.4, size: 0.55 + 0.9 * rnd(), amp: 0.7 + 0.6 * rnd() });
+    }
+  }
+
+  return { BPM, BEAT, BAR, DURATION, S16, T, PAW, LEGS, FRONT, root, rootVel, ideal, steps, legSteps, contacts, drops, SHAKES, WAVES, breakTime, swashFront, crestGlow, jag, WET_Z, smooth, clamp01, lerp, W, WALK_T0, CYC, RUN_T0, STRIDE, TURN_T0 };
+}
+
+const C = buildChoreography(monotoneKeys);
+const { T, BEAT, S16, root, legSteps, contacts, drops, SHAKES, WAVES, crestGlow, swashFront, smooth, clamp01, lerp } = C;
+const TAU = Math.PI * 2;
+
+// ---------------- renderer and the two passes ----------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(900, 900);
+renderer.autoClear = false;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 600);
+
+const WORLD_FRAG = "precision highp float;\nuniform float uTime;\nuniform vec3 uCamPos; uniform mat3 uCamRot; uniform float uTanHalf;\n// per wave k: uWaveA = (zBreak, height, shoreZ, active), uWaveB = (tB0, x0, vRight, vLeft), uWaveC = (boreSpeed, runupV0, runupDecel, glow)\nuniform vec4 uWaveA[5]; uniform vec4 uWaveB[5]; uniform vec4 uWaveC[5];\nuniform float uWetZ;\nvarying vec2 vUv;\n\nfloat hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }\nfloat vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);\n  return mix(mix(hash12(i), hash12(i+vec2(1,0)), u.x), mix(hash12(i+vec2(0,1)), hash12(i+vec2(1,1)), u.x), u.y); }\n\nconst vec3 GLOW = vec3(0.09, 0.60, 1.00);\n\nvec3 skyColor(vec3 d, float starGain){\n  float h = max(d.y, 0.0);\n  vec3 col = mix(vec3(0.0016, 0.0026, 0.0058), vec3(0.0003, 0.0005, 0.0012), pow(h, 0.35));\n  vec2 sp = vec2(atan(d.x, -d.z), asin(clamp(d.y, -1.0, 1.0))) * 230.0;\n  vec2 cell = floor(sp), f = fract(sp) - 0.5;\n  float r = hash12(cell);\n  if (r > 0.86) {\n    vec2 off = (vec2(hash12(cell + 7.1), hash12(cell + 3.7)) - 0.5) * 0.6;\n    float mag = pow(hash12(cell + 1.3), 5.0);\n    float rad = 0.07 + 0.13 * mag;\n    float s = smoothstep(rad, rad * 0.25, length(f - off));\n    float band = exp(-pow((d.y - 0.42 * d.x - 0.16) * 3.0, 2.0));\n    col += vec3(0.70, 0.80, 1.0) * s * (0.05 + 0.9 * mag) * (0.55 + 0.6 * band) * smoothstep(0.0, 0.05, h) * starGain;\n  }\n  float band = exp(-pow((d.y - 0.42 * d.x - 0.16) * 3.0, 2.0));\n  col += vec3(0.0016, 0.0020, 0.0036) * band * (0.5 + vnoise(sp * 0.03));\n  return col;\n}\n\n// time the break reaches x on wave k\nfloat breakTime(int k, float x){\n  vec4 b = uWaveB[k];\n  return b.x + max(0.0, x - b.y) / b.z + max(0.0, b.y - x) / b.w;\n}\n\nfloat crestGlow(int k, float x, float t){\n  float age = t - breakTime(k, x);\n  float on = smoothstep(-0.45, 0.25, age);\n  float a = max(age, 0.0);\n  return on * (1.5 * exp(-a / 0.45) + 0.55 * exp(-a / 1.8)) + 0.12 * smoothstep(-2.5, 0.0, age) * (1.0 - on);\n}\n\nvec4 waveHit(vec3 o, vec3 d, float t, float maxT){\n  vec4 res = vec4(0.0); float best = maxT;\n  for (int k = 0; k < 5; k++){\n    vec4 a = uWaveA[k];\n    if (a.w < 0.5 || abs(d.z) < 1e-4) continue;\n    float th = (a.x - o.z) / d.z;\n    if (th <= 0.0 || th > best) continue;\n    vec3 p = o + d * th;\n    float age = t - breakTime(k, p.x);\n    float shape = mix(0.25, 1.0, smoothstep(-2.0, 0.0, age)) * smoothstep(-9.0, -3.0, age) * (1.0 - 0.85 * smoothstep(0.0, 1.6, age)) * (1.0 - smoothstep(1.6, 5.0, age));\n    float hgt = a.y * shape * (0.88 + 0.24 * vnoise(vec2(p.x * 0.22 + float(k) * 7.0, 1.0)));\n    if (hgt < 0.02) continue;\n    float g = crestGlow(k, p.x, t) * uWaveC[k].w;\n    float top = hgt;\n    if (p.y < 0.0 || p.y > top + 0.4) continue;\n    vec3 col;\n    if (p.y <= top){\n      float u = p.y / top;\n      col = vec3(0.0013, 0.0021, 0.0047) + GLOW * g * 0.22 * smoothstep(top - 0.55, top, p.y);\n      float lip = smoothstep(top - 0.09 - 0.12 * min(g, 1.0), top, p.y);\n      col += GLOW * g * lip * (0.9 + 0.5 * vnoise(vec2(p.x * 3.0, t * 2.0)));\n      best = th; res = vec4(col, 1.0);\n    } else {\n      float s = 1.0 - (p.y - top) / 0.4;\n      float spray = s * s * s * vnoise(vec2(p.x * 4.0, p.y * 9.0 - t * 3.0));\n      if (g * spray < 0.002) continue;\n      best = th; res = vec4(GLOW * g * spray * 0.7, 0.5);\n    }\n  }\n  return res;\n}\n\n// light on the ground at (x, z): whitewater, swash front, the sheet and what it leaves behind\n// returns glow intensity in .x, sheet coverage (water on the sand) in .y\nvec2 groundGlow(vec2 q, float t){\n  float glow = 0.0, sheet = 0.0;\n  for (int k = 0; k < 5; k++){\n    vec4 a = uWaveA[k], c = uWaveC[k];\n    if (a.w < 0.5) continue;\n    float tb = breakTime(k, q.x);\n    float jag = 0.22 * sin(0.83 * q.x + 1.9 * float(k)) + 0.12 * sin(2.17 * q.x + 0.7 * float(k) + 1.3);\n    if (q.y < a.z) {\n      // seaward of the shoreline: the bore runs from the break line to the shore\n      if (q.y < a.x) continue;\n      float tf = tb + (q.y - a.x + jag) / c.x;\n      float age = t - tf;\n      if (age < 0.0) continue;\n      vec2 rq = mat2(0.8, -0.6, 0.6, 0.8) * q;\n      float n = vnoise(vec2(rq.x * 1.3, rq.y * 3.2 - age * 1.2)) * 0.6 + vnoise(vec2(rq.x * 4.1, rq.y * 7.0)) * 0.4;\n      float lace = smoothstep(0.5, 0.75, n);\n      glow += c.w * (1.6 * exp(-age / 0.25) * (0.5 + n) + 0.32 * exp(-age / 1.4) * lace + 0.03 * exp(-age / 4.0));\n    } else {\n      // landward: the swash runs up, stops and drains back\n      float ts = tb + (a.z - a.x) / c.x;\n      float tau = t - ts;\n      if (tau < 0.0) continue;\n      float v0 = c.y, dec = c.z;\n      float tmax = v0 / dec;\n      float run = v0 * tau - 0.5 * dec * tau * tau;\n      float runMax = 0.5 * v0 * tmax;\n      float front = tau < tmax ? run : max(0.0, runMax - 0.35 * dec * (tau - tmax) * (tau - tmax));\n      float zf = a.z + front + jag * 0.5;\n      float dz = q.y - a.z;\n      // when did the front first pass this point (uprush)?\n      float disc = v0 * v0 - 2.0 * dec * (dz - jag * 0.5);\n      if (disc < 0.0) continue;\n      float tpass = (v0 - sqrt(disc)) / dec;\n      if (tau < tpass) continue;\n      float age = tau - tpass;\n      float onFront = exp(-pow((q.y - zf) / 0.10, 2.0)) * step(tau, tmax + 0.2);\n      float sp = step(0.9, hash12(floor(q * 55.0) + floor(t * 14.0)));\n      vec2 rq = mat2(0.8, -0.6, 0.6, 0.8) * q;\n      float lace = smoothstep(0.55, 0.75, vnoise(vec2(rq.x * 2.2, rq.y * 5.0 - age)));\n      glow += c.w * (onFront * (1.3 + 1.4 * sp) + exp(-age / 0.45) * (0.25 + 0.5 * lace) + 0.03 * exp(-age / 4.0) * lace);\n      sheet = max(sheet, step(q.y, zf) * smoothstep(tmax * 2.6, tmax * 1.2, tau));\n    }\n  }\n  return vec2(glow, sheet);\n}\n\nvoid main(){\n  vec2 ndc = vUv * 2.0 - 1.0;\n  vec3 d = normalize(uCamRot * vec3(ndc.x * uTanHalf, ndc.y * uTanHalf, -1.0));\n  vec3 o = uCamPos;\n  float t = uTime;\n  float tg = d.y < 0.0 ? -o.y / d.y : 1e9;\n  vec4 wv = waveHit(o, d, t, tg);\n  vec3 col;\n  if (tg > 1e8) {\n    col = skyColor(d, 1.0);\n  } else {\n    vec3 p = o + d * tg;\n    vec2 q = p.xz;\n    vec2 gg = groundGlow(q, t);\n    float shoreZ = uWaveA[0].z;\n    bool sea = q.y < shoreZ;\n    float wet = sea ? 1.0 : smoothstep(uWetZ + 0.6, uWetZ - 0.6, q.y + 0.9 * (vnoise(q * 0.45) - 0.5));\n    float water = sea ? 1.0 : gg.y;\n    float grain = vnoise(q * 14.0) * 0.6 + vnoise(q * 3.0) * 0.4;\n    vec3 base = sea ? vec3(0.0003, 0.0008, 0.0018)\n                    : mix(vec3(0.0021, 0.0021, 0.0026), vec3(0.0008, 0.0009, 0.0014), wet) * (0.7 + 0.6 * grain);\n    col = base + GLOW * gg.x;\n    // reflections: water and wet sand mirror the waves and the sky; rougher where only damp\n    float rough = sea ? 0.16 : mix(0.035, 0.008, water);\n    vec2 fq = sea ? vec2(q.x * 2.6, q.y * 7.0 + t * 0.6) : vec2(q.x * 0.9, q.y * 2.5);\n    vec2 nn = vec2(vnoise(fq), vnoise(fq + 5.0)) - 0.5;\n    vec3 n = normalize(vec3(nn.x * rough, 1.0, nn.y * rough * 3.0));\n    vec3 rd = reflect(d, n);\n    float fres = 0.04 + 0.96 * pow(1.0 - max(dot(-d, n), 0.0), 5.0);\n    float reflAmt = (sea ? 0.85 : mix(0.0, 0.75, max(wet * 0.55, water))) * fres;\n    vec4 rw = waveHit(p + vec3(0.0, 0.001, 0.0), rd, t, 1e9);\n    vec3 rc = rw.w > 0.0 ? rw.rgb : skyColor(rd, sea ? 0.6 : 0.35);\n    col += rc * reflAmt;\n  }\n  if (wv.w > 0.0) col = wv.w >= 1.0 ? wv.rgb : col + wv.rgb;\n  col = vec3(1.0) - exp(-col);\n  col = pow(col, vec3(1.0 / 2.2));\n  gl_FragColor = vec4(col, 1.0);\n}\n";
+const v4s = (n) => Array.from({ length: n }, () => new THREE.Vector4());
+const worldMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uTime: { value: 0 }, uCamPos: { value: new THREE.Vector3() }, uCamRot: { value: new THREE.Matrix3() }, uTanHalf: { value: 0.3 },
+    uWaveA: { value: v4s(5) }, uWaveB: { value: v4s(5) }, uWaveC: { value: v4s(5) }, uWetZ: { value: C.WET_Z }
+  },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: WORLD_FRAG, depthTest: false, depthWrite: false
+});
+WAVES.forEach((w, k) => {
+  worldMat.uniforms.uWaveA.value[k].set(w.zB, w.h, w.shore, 1);
+  worldMat.uniforms.uWaveB.value[k].set(w.tB0, w.x0, w.vR, w.vL);
+  worldMat.uniforms.uWaveC.value[k].set(w.boreV, w.runV0, w.runDec, w.glow);
+});
+const worldScene = new THREE.Scene();
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), worldMat);
+quad.frustumCulled = false;
+worldScene.add(quad);
+const worldCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+// ---------------- the cat ----------------
+const cat = createVoidCatToon(THREE, {
+  pose: 'stand', resolution: 0.013,
+  fur: { color: '#050508', lit: '#0a0a11', gloss: '#20253a', rim: '#1d2236' }
+});
+scene.add(cat.group);
+const bones = cat.bones;
+const N_PL = 6;
+const fur = cat.materials.fur;
+fur.uniforms.uPL = { value: v4s(N_PL) };
+fur.uniforms.uBackCol = { value: new THREE.Vector3() };
+fur.uniforms.uBackDir = { value: new THREE.Vector3(0, 0.35, -1).normalize() };
+fur.fragmentShader = `
+  uniform vec3 uBase; uniform vec3 uLit; uniform vec3 uGloss; uniform vec3 uRim;
+  uniform vec3 uLightDir; uniform float uRimStrength; uniform float uGlossSize;
+  uniform vec4 uPL[${N_PL}]; uniform vec3 uBackCol; uniform vec3 uBackDir;
+  varying vec3 vN; varying vec3 vV;
+  void main() {
+    vec3 N = normalize(vN), V = normalize(vV);
+    vec3 L = normalize((viewMatrix * vec4(uLightDir, 0.0)).xyz);
+    vec3 U = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    vec3 col = mix(uBase, uLit, smoothstep(0.2, 0.27, dot(N, L)));
+    float sp = pow(max(dot(N, normalize(L + V)), 0.0), 26.0);
+    col = mix(col, uGloss, smoothstep(uGlossSize, uGlossSize + 0.08, sp));
+    float fr = 1.0 - max(dot(N, V), 0.0);
+    col = mix(col, uRim, smoothstep(0.56, 0.66, fr) * smoothstep(0.22, 0.55, dot(N, U) * 0.5 + 0.5) * uRimStrength);
+    // light from the glowing sand: point lights at the prints, a cel step plus a soft wrap
+    vec3 P = -vV; vec3 glow = vec3(0.0);
+    for (int i = 0; i < ${N_PL}; i++) {
+      vec3 lp = (viewMatrix * vec4(uPL[i].x, 0.03, uPL[i].y, 1.0)).xyz;
+      vec3 d = lp - P; float dist = length(d);
+      float nd = dot(N, d / dist);
+      float fall = uPL[i].z / (1.0 + dist * dist * 34.0);
+      glow += fall * (0.8 * smoothstep(0.05, 0.2, nd) + 0.1 * max(nd * 0.5 + 0.5, 0.0));
+    }
+    col += vec3(0.09, 0.60, 1.00) * glow * 0.5;
+    // the breaking wave behind: a hard rim on the far edge
+    vec3 B = normalize((viewMatrix * vec4(uBackDir, 0.0)).xyz);
+    col += uBackCol * smoothstep(0.52, 0.62, fr) * smoothstep(0.0, 0.25, dot(N, B));
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
+fur.needsUpdate = true;
+
+// rest geometry of each leg, in the cat's own frame
+const LEG_BONES = { fl: ['flU', 'flL'], fr: ['frU', 'frL'], hl: ['hlU', 'hlL'], hr: ['hrU', 'hrL'] };
+const REST = {};
+const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3();
+cat.restPose();
+cat.group.updateMatrixWorld(true);
+for (const leg of C.LEGS) {
+  const [u, l] = LEG_BONES[leg];
+  const H = bones[u].getWorldPosition(new THREE.Vector3()), K = bones[l].getWorldPosition(new THREE.Vector3()), P = cat.pawTips[leg].getWorldPosition(new THREE.Vector3());
+  REST[leg] = {
+    u, l, L1: Math.hypot(K.x - H.x, K.y - H.y), L2: Math.hypot(P.x - K.x, P.y - K.y),
+    aU0: Math.atan2(K.y - H.y, K.x - H.x), aL0: Math.atan2(P.y - K.y, P.x - K.x), dz0: P.z - H.z
+  };
+}
+const REST_BODY_Y = bones.body.position.y;
+
+// ---------------- acting tracks ----------------
+const BODY = monotoneKeys.tracks([
+  [0, 0, 0, 0], [8.05, 0, 0, 0], [8.3, -0.1, -0.06, 0], [8.45, 0.04, 0.1, 0], [8.7, 0.02, 0.02, 0], [8.92, -0.12, -0.05, 0],
+  [9.25, 0, 0.04, 0], [13.2, 0, 0.05, 0], [13.6, -0.02, 0, 0], [14.3, 0, 0, 0], [20.9, 0, 0, 0],
+  [21.3, -0.13, -0.07, 0], [21.5, -0.15, -0.08, 1], [21.95, -0.17, -0.09, 1], [22.05, -0.18, -0.1, 0], [22.18, 0.05, 0.22, 0],
+  [22.35, 0.04, 0.02, 0], [22.52, -0.14, -0.16, 0], [22.85, -0.02, 0, 0], [23.4, 0, 0, 0], [23.8, 0.04, 0.2, 0],
+  [24.0, -0.12, -0.1, 0], [24.3, -0.02, 0, 0], [25.9, 0, 0, 0], [26.25, -0.03, -0.03, 0], [26.6, 0, 0, 0],
+  [28.3, -0.04, -0.03, 0], [28.5, -0.05, 0, 0], [33.75, -0.02, 0, 0], [33.9, 0.05, 0.25, 0], [34.2, 0.04, 0, 0],
+  [34.52, -0.13, -0.18, 0], [34.86, -0.06, 0.12, 0], [35.3, 0, 0, 0], [45, 0, 0, 0]
+]);
+// yaw (+ toward the cat's left / the sea), pitch (+ lifts the face), tilt, gaze x, gaze y, pupil
+const HEAD = monotoneKeys.tracks([
+  [0.0, -0.40, 0.18, 0.00, -0.15, 0.25, 0.60], [3.0, -0.36, 0.16, 0.05, 0.10, 0.25, 0.60], [6.0, -0.30, 0.10, 0.00, 0.20, 0.10, 0.62],
+  [7.7, -0.28, 0.05, 0.00, 0.10, 0.00, 0.62], [8.10, -0.15, -0.40, 0.00, 0.00, -0.50, 0.40], [8.50, -0.20, 0.25, 0.00, 0.00, 0.10, 0.30],
+  [9.20, -0.45, -0.45, 0.10, -0.20, -0.40, 0.35], [10.3, -0.55, -0.50, 0.15, -0.25, -0.45, 0.45], [11.2, -0.50, -0.45, -0.10, -0.25, -0.40, 0.50],
+  [12.7, -0.42, -0.55, 0.20, -0.20, -0.55, 0.55], [13.7, -0.35, -0.72, 0.25, -0.10, -0.70, 0.82], [14.3, -0.30, -0.60, 0.05, 0.00, -0.50, 0.75],
+  [15.4, -0.12, -0.38, 0.00, 0.10, -0.40, 0.68], [17.6, -0.18, -0.32, 0.00, 0.10, -0.35, 0.66], [18.5, -1.10, -0.20, 0.12, -0.50, -0.20, 0.70],
+  [19.5, -1.05, -0.28, 0.12, -0.50, -0.30, 0.72], [20.3, -0.15, -0.42, 0.00, 0.10, -0.40, 0.68], [21.1, 0.00, -0.55, 0.00, 0.00, -0.50, 0.70],
+  [22.0, 0.00, -0.55, 0.00, 0.00, -0.55, 0.88], [22.5, 0.00, -0.78, 0.00, 0.00, -0.70, 0.80], [23.2, -0.30, -0.62, 0.10, -0.15, -0.60, 0.80],
+  [23.75, -0.10, -0.55, 0.00, 0.00, -0.55, 0.86], [24.0, -0.10, -0.85, 0.00, 0.00, -0.80, 0.70], [24.7, -0.18, -0.88, 0.00, 0.00, -0.85, 0.45], [25.3, -0.75, -0.12, 0.58, -0.20, -0.05, 0.50],
+  [25.95, -0.10, -0.62, 0.10, 0.10, -0.60, 0.55], [26.4, 0.00, -0.72, 0.00, 0.10, -0.70, 0.80], [27.0, -0.45, -0.20, 0.10, -0.30, -0.10, 0.75],
+  [27.7, 0.35, 0.28, 0.00, 0.40, 0.30, 0.55], [28.4, 0.20, 0.10, 0.00, 0.30, 0.10, 0.70], [28.9, -0.05, -0.08, 0.00, 0.10, 0.00, 0.70],
+  [33.7, -0.05, -0.02, 0.00, 0.10, 0.00, 0.70], [34.2, -0.05, 0.15, 0.00, 0.10, 0.20, 0.75], [34.9, -0.20, -0.30, 0.00, 0.00, -0.30, 0.70],
+  [35.5, -0.30, -0.15, 0.00, -0.20, -0.10, 0.65], [36.1, -0.70, -0.10, 0.00, -0.40, -0.10, 0.65], [36.95, -0.05, -0.32, 0.00, 0.00, -0.30, 0.66],
+  [38.9, 0.00, -0.30, 0.00, 0.00, -0.30, 0.66], [39.0, 0.00, 0.06, 0.00, 0.00, 0.00, 0.62], [40.4, 0.05, 0.08, 0.14, 0.00, 0.00, 0.62],
+  [41.8, 0.02, 0.06, 0.10, 0.00, 0.00, 0.64], [44.0, 0.00, 0.06, 0.06, 0.00, 0.00, 0.70], [45.0, 0.00, 0.06, 0.05, 0.00, 0.00, 0.70]
+]);
+const EARS = monotoneKeys.tracks([
+  [0, 0, 0.05], [7.9, 0, 0.05], [8.15, 0.55, 0.15], [9.2, 0.35, 0.1], [10.4, 0.2, 0.25], [10.9, 0.5, 0.2], [11.4, 0.1, 0.1],
+  [13.6, -0.1, 0], [21, -0.15, 0], [22.4, -0.15, 0], [24.4, 0.1, 0.35], [25.6, 0.1, 0.4], [26.3, -0.15, 0], [27.7, -0.1, 0],
+  [28.6, 0.35, 0], [34.0, 0.4, 0], [34.9, 0.1, 0.1], [37, 0, 0.05], [45, 0, 0.05]
+]);
+// tail: lift (base swings back), curl along the bones, sway amount, sway rate
+const TAIL = monotoneKeys.tracks([
+  [0, 0, 0, 0.6, 0.5], [8.0, 0, 0, 0.6, 0.5], [8.3, -0.15, -0.12, 0.1, 0.5], [9.5, 0, 0, 0.5, 0.5], [14.4, 0.15, 0.05, 0.7, 0.67],
+  [21, 0.1, 0, 0.5, 0.6], [21.5, 0.9, 0.1, 1.6, 1.4], [22.1, 0.9, 0.1, 1.6, 1.4], [22.4, 0.6, 0, 0.3, 0.6], [23, 0, 0, 0.5, 0.5],
+  [24.5, 0.2, 0.1, 0.2, 0.4], [26.3, 0, -0.1, 0.6, 0.5], [28.5, 0.4, 0.05, 0.3, 1.0], [29.2, 1.15, 0.12, 0.4, 2.67], [33.8, 1.15, 0.12, 0.4, 2.67],
+  [34.3, 0.8, 0, 0.3, 1.0], [35.2, 0.3, 0, 0.5, 0.6], [37, 0, 0, 0.6, 0.5], [45, 0, 0, 0.6, 0.5]
+]);
+const BLINKS = [[4.2, 0.16], [15.9, 0.16], [20.05, 0.16], [27.25, 0.16], [37.6, 0.18]];
+const blinkAt = (t) => {
+  let b = 0;
+  for (const [t0, d] of BLINKS) { const u = (t - t0) / d; if (u > 0 && u < 1) b = Math.max(b, Math.sin(Math.PI * u)); }
+  // the slow blink
+  b = Math.max(b, smooth(42.0, 42.45, t) * (1 - smooth(43.0, 43.6, t)));
+  return b;
+};
+
+// ---------------- the legs ----------------
+const INITIAL = {};
+for (const leg of C.LEGS) INITIAL[leg] = C.ideal(leg, 0);
+const JUMPS = { hop: 1, pounce: 1, pounceHind: 1, leap: 1, leapHind: 1 };
+function holdTarget(s, t) {
+  // the wet paw: lifted, held, shaken three times, then lowered with a pause just above the sand
+  const r = root(t), c = Math.cos(r.yaw), sn = Math.sin(r.yaw);
+  const held = [s.from[0] + 0.12 * c, s.from[1] - 0.12 * sn];
+  const up = smooth(s.up, s.up + 0.32, t);
+  let x = lerp(s.from[0], held[0], up), z = lerp(s.from[1], held[1], up);
+  let y = 0.3 * up;
+  for (const ts of SHAKES) {
+    const tau = t - ts;
+    if (tau < 0 || tau > 0.6) continue;
+    const e = Math.exp(-tau / 0.09);
+    y += 0.05 * e * Math.sin(TAU * 13 * tau);
+    x += 0.035 * e * Math.sin(TAU * 13 * tau + 1.2);
+  }
+  const lower = smooth(12.85, 13.2, t), last = smooth(13.36, s.down, t);
+  y = lerp(y, 0.07, lower);
+  y = lerp(y, 0, last);
+  x = lerp(x, s.pos[0], smooth(12.85, 13.3, t));
+  z = lerp(z, s.pos[1], smooth(12.85, 13.3, t));
+  return [x, y, z];
+}
+function pawTarget(leg, t) {
+  let prev = INITIAL[leg];
+  for (const s of legSteps[leg]) {
+    if (t < s.up) break;
+    if (t < s.down) {
+      if (s.kind === 'hold') return holdTarget(s, t);
+      const u = clamp01((t - s.up) / (s.down - s.up));
+      // in a jump the front paws reach early and the hind paws push off late
+      const e = JUMPS[s.kind] ? (C.FRONT[leg] ? 1 - Math.pow(1 - u, 2.4) : Math.pow(u, 2.4)) : u * u * (3 - 2 * u);
+      const x = lerp(s.from[0], s.pos[0], e), z = lerp(s.from[1], s.pos[1], e);
+      let y = (s.lift ?? 0.1) * (s.kind === 'stomp' ? (u < 0.7 ? Math.sin(0.5 * Math.PI * u / 0.7) : 1 - Math.pow((u - 0.7) / 0.3, 2)) : Math.pow(Math.sin(Math.PI * u), 0.8));
+      if (JUMPS[s.kind]) y += root(t).y * 0.8;
+      return [x, y, z];
+    }
+    prev = s.pos;
+  }
+  return [prev[0], 0, prev[1]];
+}
+function solveLeg(leg, target, pitch) {
+  const R = REST[leg];
+  const H = bones[R.u].getWorldPosition(tmpA); cat.group.worldToLocal(H);
+  const P = tmpB.set(target[0], target[1], target[2]); cat.group.worldToLocal(P);
+  const dx = P.x - H.x, dy = P.y - H.y, dz = P.z - H.z - R.dz0;
+  const lat = Math.max(-0.45, Math.min(0.45, Math.atan2(dz, Math.max(0.12, -dy))));
+  const py = dy / Math.cos(lat);
+  const reach = R.L1 + R.L2;
+  let d = Math.hypot(dx, py);
+  const beta = Math.atan2(py, dx);
+  d = Math.max(0.3 * reach, Math.min(0.995 * reach, d));
+  const ca = Math.max(-1, Math.min(1, (R.L1 * R.L1 + d * d - R.L2 * R.L2) / (2 * R.L1 * d)));
+  const aU = beta - Math.acos(ca);
+  const kx = d * Math.cos(beta) - R.L1 * Math.cos(aU), ky = d * Math.sin(beta) - R.L1 * Math.sin(aU);
+  const aL = Math.atan2(ky, kx);
+  bones[R.u].rotation.set(-lat, 0, aU - R.aU0 - pitch);
+  bones[R.l].rotation.set(0, 0, (aL - R.aL0) - (aU - R.aU0));
+}
+
+function poseCat(t) {
+  const r = root(t);
+  cat.restPose();
+  cat.group.position.set(r.x, r.y, r.z);
+  cat.group.rotation.set(0, r.yaw, 0);
+  let [dy, pitch, wig] = BODY(t);
+  let byaw = 0, roll = 0;
+  // the walk: one bob per footfall
+  const ww = smooth(14.43, 15.0, t) * (1 - smooth(20.3, 21.0, t));
+  if (ww > 0) {
+    const ph = TAU * (t - C.WALK_T0) / BEAT;
+    dy += ww * 0.014 * Math.cos(ph); pitch += ww * 0.018 * Math.sin(ph); roll += ww * 0.02 * Math.sin(ph / 2);
+  }
+  // the gallop: rock fore and aft with each stride
+  const gw = smooth(28.45, 28.9, t) * (1 - smooth(33.6, 33.86, t));
+  if (gw > 0) {
+    const ph = TAU * (t - C.RUN_T0) / C.STRIDE;
+    dy += gw * (0.035 + 0.045 * Math.sin(ph - 0.9)); pitch += gw * 0.13 * Math.sin(ph - 2.2);
+  }
+  byaw += wig * 0.09 * Math.sin(TAU * (t - 21.5) / (BEAT / 2));
+  bones.body.position.y = REST_BODY_Y + dy;
+  bones.body.rotation.set(roll, byaw, pitch);
+  const [hy, hp, ht, gx, gy, pupil] = HEAD(t);
+  cat.setLook(hy, hp, ht).setGaze(gx, gy).setPupil(pupil).setBlink(blinkAt(t));
+  const [eb, eo] = EARS(t);
+  const flick = Math.exp(-Math.max(0, t - 10.5) / 0.15) * (t > 10.5 ? Math.sin(TAU * 9 * (t - 10.5)) : 0);
+  cat.setEars({ back: eb, out: eo }, { back: eb + 0.3 * flick, out: eo });
+  const [tl, tc, ts, tr] = TAIL(t);
+  for (let i = 0; i < 6; i++) {
+    const k = 0.4 + 0.6 * i / 5;
+    const b = bones['t' + i];
+    if (!b) continue;
+    b.rotation.set(0, ts * 0.13 * k * Math.sin(TAU * tr * t - i * 0.7), (i === 0 ? tl : 0) + tc + ts * 0.06 * k * Math.sin(TAU * tr * t * 0.8 - i * 0.5));
+  }
+  cat.group.updateMatrixWorld(true);
+  for (const leg of C.LEGS) solveLeg(leg, pawTarget(leg, t), pitch);
+  cat.group.updateMatrixWorld(true);
+}
+
+// ---------------- droplets from the shaken paw ----------------
+const G = 9.8;
+for (const d of drops) {
+  poseCat(d.t);
+  const p = cat.pawTips.fr.getWorldPosition(new THREE.Vector3());
+  d.p0 = [p.x, p.y + 0.06, p.z];
+  const tl = (d.vy + Math.sqrt(d.vy * d.vy + 2 * G * d.p0[1])) / G;
+  d.tLand = d.t + tl;
+  const lx = d.p0[0] + d.vx * tl, lz = d.p0[2] + d.vz * tl;
+  contacts.push({ t: d.tLand, x: lx, z: lz, yaw: 0, kind: 'drop', amp: 0.55 * d.amp, base: 0.55, size: 0.07, leg: '' });
+}
+contacts.sort((a, b) => a.t - b.t);
+const DROP_N = drops.length;
+const dropGeo = new THREE.BufferGeometry();
+dropGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DROP_N * 3), 3));
+dropGeo.setAttribute('aI', new THREE.BufferAttribute(new Float32Array(DROP_N), 1));
+const dropMat = new THREE.ShaderMaterial({
+  vertexShader: `attribute float aI; varying float vI;
+    void main(){ vI = aI; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
+      gl_PointSize = aI > 0.0 ? (40.0 + 60.0 * aI) / -mv.z : 0.0; }`,
+  fragmentShader: `varying float vI;
+    void main(){ vec2 p = gl_PointCoord - 0.5; float r = length(p);
+      float core = smoothstep(0.22, 0.12, r), halo = exp(-r * 9.0);
+      vec3 c = mix(vec3(0.09, 0.60, 1.00), vec3(0.7, 0.95, 1.0), core) * vI * (core * 3.0 + halo * 1.2);
+      gl_FragColor = vec4(1.0 - exp(-c), 1.0); }`,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+});
+const dropPts = new THREE.Points(dropGeo, dropMat);
+dropPts.frustumCulled = false;
+scene.add(dropPts);
+
+// ---------------- the prints ----------------
+const PRINT_N = contacts.length;
+const pg = new THREE.InstancedBufferGeometry();
+const plane = new THREE.PlaneGeometry(1, 1);
+plane.rotateX(-Math.PI / 2);
+pg.index = plane.index;
+pg.setAttribute('position', plane.attributes.position);
+const aPrint = new THREE.InstancedBufferAttribute(new Float32Array(PRINT_N * 4), 4);
+const aGlow = new THREE.InstancedBufferAttribute(new Float32Array(PRINT_N * 4), 4);
+pg.setAttribute('aPrint', aPrint);
+pg.setAttribute('aGlow', aGlow);
+pg.instanceCount = PRINT_N;
+const SHAPE = { splash: 1, drop: 2, skid: 3 };
+contacts.forEach((k, i) => aPrint.setXYZW(i, k.x, k.z, k.yaw, k.size));
+const printMat = new THREE.ShaderMaterial({
+  vertexShader: `attribute vec4 aPrint; attribute vec4 aGlow; varying vec2 vP; varying vec4 vG;
+    void main(){
+      float c = cos(aPrint.z), s = sin(aPrint.z);
+      float span = aGlow.z > 0.5 && aGlow.z < 1.5 ? 4.0 : 2.4;
+      vec2 q = position.xz * aPrint.w * span;
+      vec2 r = vec2(q.x * c + q.y * s, -q.x * s + q.y * c);
+      vP = position.xz * span; vG = aGlow;
+      gl_Position = projectionMatrix * viewMatrix * vec4(aPrint.x + r.x, 0.004, aPrint.y + r.y, 1.0);
+    }`,
+  fragmentShader: `varying vec2 vP; varying vec4 vG;
+    float ell(vec2 p, vec2 c, vec2 r){ vec2 d = (p - c) / r; return (length(d) - 1.0) * min(r.x, r.y); }
+    void main(){
+      vec2 p = vP; float d;
+      if (vG.z > 0.5 && vG.z < 1.5) {
+        float rad = 0.35 + 1.1 * (1.0 - exp(-vG.w / 0.35));
+        d = abs(length(p) - rad) - 0.05 - 0.06 * exp(-vG.w / 0.3);
+      } else if (vG.z > 1.5 && vG.z < 2.5) {
+        d = length(p) - 0.3;
+      } else if (vG.z > 2.5) {
+        d = ell(p, vec2(0.0), vec2(0.42, 0.13));
+      } else {
+        d = ell(p, vec2(-0.09, 0.0), vec2(0.19, 0.23));
+        d = min(d, ell(p, vec2(0.17, -0.20), vec2(0.075, 0.068)));
+        d = min(d, ell(p, vec2(0.26, -0.07), vec2(0.078, 0.07)));
+        d = min(d, ell(p, vec2(0.26, 0.07), vec2(0.078, 0.07)));
+        d = min(d, ell(p, vec2(0.17, 0.20), vec2(0.075, 0.068)));
+      }
+      float core = smoothstep(0.02, -0.03, d);
+      float halo = exp(-max(d, 0.0) * 3.4) * smoothstep(1.2, 0.7, length(p) / (vG.z > 0.5 && vG.z < 1.5 ? 2.0 : 1.0));
+      float I = vG.x;
+      vec3 hot = mix(vec3(0.05, 0.42, 1.0), vec3(0.62, 0.93, 1.0), smoothstep(0.9, 2.2, I));
+      vec3 col = hot * I * core * 1.6 + vec3(0.06, 0.45, 1.0) * vG.y * halo * 0.55;
+      gl_FragColor = vec4(1.0 - exp(-col), 1.0);
+    }`,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+});
+const prints = new THREE.Mesh(pg, printMat);
+prints.frustumCulled = false;
+scene.add(prints);
+// how bright a contact is at time t: a quick flash, then a long afterglow
+const glowOf = (k, t) => {
+  const tau = t - k.t;
+  if (tau < 0 || k.amp <= 0) return 0;
+  const rise = smooth(0, 0.06, tau);
+  if (k.kind === 'splash') return k.amp * rise * (1.2 * Math.exp(-tau / 0.6) + 0.25 * Math.exp(-tau / 6));
+  if (k.kind === 'drop') return k.amp * rise * (1.4 * Math.exp(-tau / 0.4) + 0.3 * Math.exp(-tau / 5));
+  return k.amp * rise * (1.25 * Math.exp(-tau / 0.75) + 0.42 * Math.exp(-tau / 13));
+};
+
+// ---------------- the camera ----------------
+const FR = 240, FN = DURATION * FR + 1, FX = new Float64Array(FN);
+{
+  const om = 3.2;
+  let fx = 0, fv = 0;
+  for (let i = 0; i < FN; i++) {
+    const t = i / FR;
+    const lead = (2 / om) * C.W.run * smooth(28.5, 29.4, t) * (1 - smooth(33.6, 34.9, t));
+    const target = root(t).x + lead;
+    fv += (om * om * (target - fx) - 2 * om * fv) / FR;
+    fx += fv / FR;
+    FX[i] = fx;
+  }
+}
+const follow = (t) => { const f = clamp01(t / DURATION) * (FN - 1), i = Math.min(FN - 2, Math.floor(f)); return FX[i] + (FX[i + 1] - FX[i]) * (f - i); };
+// offsets from the follow point: cam x, cam y, cam z, look x, look y, look z, fov
+const CAM = monotoneKeys.tracks([
+  [0.0, 1.0, 1.15, 6.4, 0.6, 1.2, -10.0, 36], [7.8, 0.9, 1.15, 5.9, 0.5, 1.15, -10.0, 36], [9.3, 0.3, 1.3, 6.6, 0.1, 0.85, -4.0, 35],
+  [13.6, -0.1, 1.25, 6.4, -0.2, 0.75, -3.0, 34], [15.6, 0.5, 1.35, 7.6, 0.4, 0.8, -3.0, 34], [20.6, 0.5, 1.35, 7.6, 0.4, 0.8, -3.0, 34],
+  [22.4, 0.3, 1.2, 7.3, 0.2, 0.7, -3.0, 34], [23.4, -0.1, 1.2, 7.2, -0.2, 0.7, -3.0, 34], [25.4, -0.1, 1.2, 7.1, -0.2, 0.7, -3.0, 34], [26.6, 0.3, 1.2, 7.1, 0.2, 0.7, -3.0, 34],
+  [27.9, 0.9, 1.3, 8.2, 1.1, 1.3, -12.0, 38], [28.7, 0.4, 1.35, 8.4, 0.3, 1.15, -10.0, 38], [33.9, 0.2, 1.35, 8.4, 0.2, 1.1, -10.0, 38],
+  [35.3, 0.2, 1.4, 8.0, -0.1, 0.9, -8.0, 37]
+]);
+const END = root(DURATION);
+const CRANE = monotoneKeys.tracks([
+  [36.6, END.x + 1.2, 1.9, END.z + 6.0, END.x - 0.8, 0.7, END.z - 1.0, 38],
+  [37.4, END.x + 3.0, 2.0, END.z + 4.0, END.x - 3.0, 0.5, END.z - 0.9, 40],
+  [38.0, END.x + 4.4, 2.3, END.z + 2.5, END.x - 6.0, 0.3, END.z - 0.6, 42],
+  [39.0, END.x + 4.7, 2.45, END.z + 2.4, END.x - 6.5, 0.25, END.z - 0.6, 42]
+]);
+const CLOSE = monotoneKeys.tracks([
+  [39.0, END.x - 3.9, 1.15, END.z + 0.7, END.x - 0.2, 1.3, END.z, 30], [45.0, END.x - 3.45, 1.2, END.z + 0.55, END.x - 0.2, 1.36, END.z, 28.5]
+]);
+function cameraAt(t) {
+  if (t >= 39) return CLOSE(t);
+  const F = follow(Math.min(t, 35.3));
+  const o = CAM(Math.min(t, 35.3));
+  const a = [F + o[0], o[1], o[2], F + o[3], o[4], o[5], o[6]];
+  if (t <= 35.3) return a;
+  const b = CRANE(Math.max(t, 36.6)), w = smooth(35.3, 37.2, t);
+  return a.map((v, i) => lerp(v, b[i], w));
+}
+function placeCamera(t) {
+  const c = cameraAt(t);
+  camera.fov = c[6]; camera.updateProjectionMatrix();
+  camera.position.set(c[0], c[1], c[2]); camera.up.set(0, 1, 0); camera.lookAt(c[3], c[4], c[5]);
+  camera.updateMatrixWorld(true);
+}
+// framing probe: where the cat sits on screen (ndc), from a few bones plus a head radius
+window.__probe = (t) => {
+  poseCat(t); placeCamera(t);
+  const pts = [];
+  const add = (o, dy = 0) => { const p = o.getWorldPosition(new THREE.Vector3()); p.y += dy; pts.push(p.project(camera)); };
+  add(bones.head, 0.0); add(bones.head, 0.45); add(bones.earL, 0.42); add(bones.earR, 0.42);
+  for (const k of C.LEGS) add(cat.pawTips[k]);
+  add(cat.tailTip); add(bones.body);
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)].map((v) => +v.toFixed(2));
+};
+
+// ---------------- lighting the cat ----------------
+const PL = fur.uniforms.uPL.value;
+function lightCat(t) {
+  const r = root(t);
+  const cand = [];
+  for (const k of contacts) {
+    const g = glowOf(k, t);
+    if (g < 0.01) continue;
+    const d2 = (k.x - r.x) ** 2 + (k.z - r.z) ** 2;
+    if (d2 > 4) continue;
+    cand.push([g / (1 + d2), k.x, k.z, g]);
+  }
+  // the swash front close to the cat
+  for (let k = 0; k < WAVES.length; k++) {
+    const f = swashFront(k, r.x, t);
+    if (!f || f.tau > f.tmax + 0.4) continue;
+    const dz = Math.abs(f.z - r.z);
+    if (dz > 2.5) continue;
+    const g = WAVES[k].glow * 1.6 * (f.rising ? 1 : 0.5);
+    cand.push([g / (1 + dz * dz), r.x - 0.1, f.z, g]);
+  }
+  // the wet paw keeps a little light while it is held up
+  if (t > 9.0 && t < 13.6) {
+    const p = cat.pawTips.fr.getWorldPosition(tmpC);
+    const g = 0.5 * Math.exp(-(t - 9.0) / 1.6) + 0.12;
+    cand.push([g, p.x, p.z, g]);
+  }
+  cand.sort((a, b) => b[0] - a[0]);
+  for (let i = 0; i < N_PL; i++) {
+    const c = cand[i];
+    if (c) PL[i].set(c[1], c[2], c[3], 0); else PL[i].set(0, 0, 0, 0);
+  }
+  // rim from the breaking crest behind the cat
+  let back = 0;
+  for (let k = 0; k < WAVES.length; k++) back = Math.max(back, crestGlow(k, r.x, t) * 0.9 + crestGlow(k, r.x - 4, t) * 0.4 + crestGlow(k, r.x + 4, t) * 0.4);
+  fur.uniforms.uBackCol.value.set(0.09, 0.6, 1.0).multiplyScalar(Math.min(1.2, back) * 0.55);
+}
+
+// ---------------- the frame ----------------
+window.renderFrame = (time) => {
+  const t = Math.max(0, Math.min(DURATION - 1e-4, time));
+  poseCat(t);
+  // droplets
+  const dp = dropGeo.attributes.position, di = dropGeo.attributes.aI;
+  drops.forEach((d, i) => {
+    const tau = t - d.t;
+    if (tau < 0 || t > d.tLand) { di.setX(i, 0); dp.setXYZ(i, 0, -10, 0); return; }
+    dp.setXYZ(i, d.p0[0] + d.vx * tau, d.p0[1] + d.vy * tau - 0.5 * G * tau * tau, d.p0[2] + d.vz * tau);
+    di.setX(i, d.amp * (0.6 + 0.4 * Math.exp(-tau / 0.3)) * d.size);
+  });
+  dp.needsUpdate = true; di.needsUpdate = true;
+  // prints
+  contacts.forEach((k, i) => {
+    const g = glowOf(k, t);
+    aGlow.setXYZW(i, g, Math.min(g, 1.6), SHAPE[k.kind] || 0, Math.max(0, t - k.t));
+  });
+  aGlow.needsUpdate = true;
+  lightCat(t);
+  placeCamera(t);
+  const u = worldMat.uniforms;
+  u.uTime.value = t;
+  u.uCamPos.value.copy(camera.position);
+  u.uCamRot.value.setFromMatrix4(camera.matrixWorld);
+  u.uTanHalf.value = Math.tan(camera.fov * Math.PI / 360);
+  renderer.clear();
+  renderer.render(worldScene, worldCam);
+  renderer.render(scene, camera);
+  return renderer.domElement.toDataURL('image/png');
+};
+window.__info = { contacts: contacts.length, drops: drops.length };
+window.__contacts = () => contacts.map((k) => ({ t: +k.t.toFixed(4), kind: k.kind, amp: +k.amp.toFixed(3), x: +k.x.toFixed(3), z: +k.z.toFixed(3), leg: k.leg }));
+// paint the opening frame now, so the page is never a blank canvas before the first capture
+window.renderFrame(0);
+window.ready = true;
+
+
+
+    // Wrap initAudio to expose variables to window after creation
+    if (typeof initAudio === 'function') {
+      const _originalInitAudio = initAudio;
+      initAudio = async function() {
+        await _originalInitAudio();
+        // Expose parts/loops to window (various naming conventions)
+        // Standard *Part naming
+        if (typeof bassPart !== 'undefined') window.bassPart = bassPart;
+        if (typeof leadPart !== 'undefined') window.leadPart = leadPart;
+        if (typeof drumPart !== 'undefined') window.drumPart = drumPart;
+        if (typeof arpPart !== 'undefined') window.arpPart = arpPart;
+        if (typeof padPart !== 'undefined') window.padPart = padPart;
+        if (typeof kickPart !== 'undefined') window.kickPart = kickPart;
+        if (typeof snarePart !== 'undefined') window.snarePart = snarePart;
+        if (typeof hihatPart !== 'undefined') window.hihatPart = hihatPart;
+        if (typeof chordPart !== 'undefined') window.chordPart = chordPart;
+        if (typeof melodyPart !== 'undefined') window.melodyPart = melodyPart;
+        if (typeof synthPart !== 'undefined') window.synthPart = synthPart;
+        // Standard *Loop naming
+        if (typeof bassLoop !== 'undefined') window.bassLoop = bassLoop;
+        if (typeof drumLoop !== 'undefined') window.drumLoop = drumLoop;
+        if (typeof arpLoop !== 'undefined') window.arpLoop = arpLoop;
+        if (typeof padLoop !== 'undefined') window.padLoop = padLoop;
+        if (typeof mainLoop !== 'undefined') window.mainLoop = mainLoop;
+        // loop* naming convention (e.g., loopKick, loopBass)
+        if (typeof loopKick !== 'undefined') window.loopKick = loopKick;
+        if (typeof loopSnare !== 'undefined') window.loopSnare = loopSnare;
+        if (typeof loopBass !== 'undefined') window.loopBass = loopBass;
+        if (typeof loopPad !== 'undefined') window.loopPad = loopPad;
+        if (typeof loopArp !== 'undefined') window.loopArp = loopArp;
+        if (typeof loopArpLow !== 'undefined') window.loopArpLow = loopArpLow;
+        if (typeof loopArpHigh !== 'undefined') window.loopArpHigh = loopArpHigh;
+        if (typeof loopHihat !== 'undefined') window.loopHihat = loopHihat;
+        if (typeof loopChord !== 'undefined') window.loopChord = loopChord;
+        if (typeof loopMelody !== 'undefined') window.loopMelody = loopMelody;
+        // Expose synths
+        if (typeof bassSynth !== 'undefined') window.bassSynth = bassSynth;
+        if (typeof leadSynth !== 'undefined') window.leadSynth = leadSynth;
+        if (typeof padSynth !== 'undefined') window.padSynth = padSynth;
+        if (typeof arpSynth !== 'undefined') window.arpSynth = arpSynth;
+        if (typeof arpLowSynth !== 'undefined') window.arpLowSynth = arpLowSynth;
+        if (typeof arpHighSynth !== 'undefined') window.arpHighSynth = arpHighSynth;
+        if (typeof kickSynth !== 'undefined') window.kickSynth = kickSynth;
+        if (typeof snareSynth !== 'undefined') window.snareSynth = snareSynth;
+        if (typeof drumSynth !== 'undefined') window.drumSynth = drumSynth;
+        if (typeof hihatSynth !== 'undefined') window.hihatSynth = hihatSynth;
+        // Volume controls and master effects (critical for audio capture)
+        if (typeof vols !== 'undefined') window.vols = vols;
+        if (typeof masterFilter !== 'undefined') window.masterFilter = masterFilter;
+        if (typeof masterReverb !== 'undefined') window.masterReverb = masterReverb;
+        if (typeof masterComp !== 'undefined') window.masterComp = masterComp;
+        if (typeof masterDelay !== 'undefined') window.masterDelay = masterDelay;
+      };
+    }
+  
+</script>
+
+    <script id="html-import-audio-capture">
+      // Store duration for offline render
+      window.audioDuration = 45;
+
+      // Create initToneJsEngine wrapper for offline audio capture
+      // This initializes audio and starts all parts for offline rendering
+      // Accepts optional offlineTransport for Tone.Offline compatibility
+      window.initToneJsEngine = async function(offlineTransport) {
+        // Initialize audio — creates instruments, parts, and schedules song structure
+        // Inside Tone.Offline, Tone.Transport resolves to the offline transport,
+        // so setupSongStructure() events are correctly placed on the offline transport
+        if (typeof initAudio === 'function') {
+          await initAudio();
+        }
+
+        // Stop all parts that may have been started in initAudio
+        const partVars = ['bassPart', 'leadPart', 'drumPart', 'arpPart', 'padPart', 'kickPart', 'snarePart', 'hihatPart', 'chordPart', 'melodyPart', 'synthPart'];
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+
+        // Now start all parts at a consistent offset
+        const startOffset = 0.05; // 50ms offset for safety
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+
+        // Also start any loops (both *Loop and loop* naming conventions)
+        const loopVars = [
+          'bassLoop', 'drumLoop', 'arpLoop', 'padLoop', 'mainLoop',
+          'loopKick', 'loopSnare', 'loopBass', 'loopPad', 'loopArp',
+          'loopArpLow', 'loopArpHigh', 'loopHihat', 'loopChord', 'loopMelody'
+        ];
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+      };
+    </script>
+    <script id="auto-start-script">
+      window.addEventListener('load', async () => {
+        await new Promise(r => setTimeout(r, 500));
+        const startBtn = document.getElementById('startBtn') ||
+                        document.querySelector('.btn-start') ||
+                        document.querySelector('.btn-engage') ||
+                        document.querySelector('.cyber-btn') ||
+                        document.querySelector('button[onclick]') ||
+                        document.querySelector('button');
+        if (startBtn) {
+          console.log('🎵 Auto-starting audio...');
+          startBtn.click();
+          document.body.classList.add('auto-started');
+
+          // Wait for audio to actually start before signaling ready
+          // The click handler is async, so we need to wait for isPlaying to become true
+          await new Promise(resolve => {
+            const checkPlaying = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                resolve();
+              } else {
+                setTimeout(checkPlaying, 50);
+              }
+            };
+            // Start checking, but also set a max timeout of 3 seconds
+            const timeout = setTimeout(() => resolve(), 3000);
+            const check = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                clearTimeout(timeout);
+                resolve();
+              } else {
+                setTimeout(check, 50);
+              }
+            };
+            check();
+          });
+        }
+        
+      });
+      // DURATION: 45
+    </script>
+  
+
+        <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+        <div id="audio-controls"><button id="audio-toggle">▶ Play</button></div>
+<script id="clawed-strudel-bootstrap" type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 80\\n// DURATION: 45\\n// only where it touches: the film's own footfalls are the notes. Every print that lights is a bell;\\n// the stomp on spent sand is a muffled thud and a held breath; the gallop is the beat.\\nsamples('https://strudel.b-cdn.net/tidal-drum-machines.json')\\n\\n// glow: one bell per print that lit, pitched by the moment it belongs to\\n$: note(\\\"~@169 [a5,d6]@2 [a5,d6]@18 a4 d4@40 ~@3 f#6@2 a6@2 b6@2 d6@2 a6@2 e6@40 ~@5 f#5@32 a4@16 b4@16 d5@16 e5@16 f#5@16 e5@16 d5@16 b4@8 f#4@7 a4@2 a4@31 [d4,a4,d5,f#5]@40 ~@40 e5@10 a4@3 f#4@2 d4@40 ~@5 d5@8 f#5@8 a5@8 b4@8 d5@8 g5@8 b5@8 a4@8 d5@8 f#5@8 a5@8 e5@8 a5@20 [d5,f#5,a5,d6] a5 f#5 d4@21 b5@4 a5@4 f#5@4 e5@4 d5@4 b4@4 a4@4 f#4@40 ~@97 a5@35\\\")\\n  .velocity(\\\"0@169 0.42@2 0.42@18 0.50 0.50@40 0@3 0.22@2 0.21@2 0.21@2 0.21@2 0.22@2 0.22@40 0@5 0.80@32 0.62@16 0.62@16 0.62@16 0.62@16 0.62@16 0.62@16 0.62@16 0.62@8 0.32@7 0.30@2 0.30@31 0.60@40 0@40 0.80@10 0.30@3 0.30@2 0.30@40 0@5 0.50@8 0.50@8 0.50@8 0.50@8 0.50@8 0.50@8 0.50@8 0.50@8 0.50@8 0.50@8 0.50@8 0.50@8 0.50@20 0.58 0.22 0.22 0.45@21 0.36@4 0.36@4 0.36@4 0.36@4 0.36@4 0.36@4 0.36@4 0.36@40 0@97 0.22@35\\\")\\n  .slow(15)\\n  .s(\\\"triangle\\\").attack(0.004).decay(0.7).sustain(0.12).release(1.4)\\n  .lpf(5200).room(0.45).size(4)\\n  .gain(0.5)\\n\\n// pad: the tide of the harmony, gone from the stomp until fresh sand answers\\n$: note(\\\"[d3,a3,f#4,e5]@64 [g3,d4,b4,a4]@64 [d3,a3,f#4,e5]@32 [c#3,a3,e4,a4]@32 [b2,f#3,d4,a4]@64 [g2,d3,b3,f#4]@32 [g2,d4,b4,f#5]@32 [d3,a3,f#4,a4]@32 [a2,e3,c#4,e4]@32 [b2,f#3,d4,a4]@32 [g2,d3,b3,d4]@32 [e3,b3,d4,g4]@16 [a2,e3,d4,g4]@16 [d3,a3,d4,f#4,a4]@29 ~@51 [g2,d3,b3,a4]@16 [a2,e3,d4,a4]@32 [b2,f#3,d4,a4]@32 [g2,d3,b3,f#4]@32 [d3,a3,f#4,a4]@32 [a2,e3,c#4,e4]@32 [d3,a3,f#4,d5]@32 [g2,d3,b3,a4]@32 [f#2,d3,a3,f#4]@32 [e2,b2,g3,d4]@32 [g2,d3,b3,a4]@32 [d3,a3,f#4,a4]@30 ~@34\\\")\\n  .slow(15)\\n  .s(\\\"sawtooth\\\").attack(0.6).decay(0.4).sustain(0.8).release(1.1)\\n  .lpf(900).room(0.35).size(3)\\n  .gain(0.11)\\n\\n// bass: walks with the cat, runs with it, holds its breath at the stomp\\n$: note(\\\"~@320 d2@15 ~ d2@15 ~ a1@15 ~ a1@15 ~ b1@15 ~ b1@15 ~ g1@15 ~ g1@15 ~ e2@15 ~ a1@15 ~ d2@25 ~@55 g1@15 ~ a1@29 ~@3 b1@6 ~@2 b1@6 ~@2 b1@6 ~@2 b1@6 ~@2 g1@6 ~@2 g1@6 ~@2 g1@6 ~@2 g1@6 ~@2 d2@6 ~@2 d2@6 ~@2 d2@6 ~@2 d2@6 ~@34 d2@29 ~@3 g1@29 ~@3 f#1@29 ~@3 e1@29 ~@3 g1@29 ~@3 d2@26 ~@38\\\")\\n  .slow(15)\\n  .s(\\\"sine\\\").attack(0.01).decay(0.3).sustain(0.7).release(0.35)\\n  .lpf(400)\\n  .gain(0.38)\\n\\n// surf: every break, bore and swash in the picture\\n$: s(\\\"pink@62 ~@2 pink@62 ~@2 pink@49 ~@2 pink@54 ~@12 pink@66 ~@64 pink@67 ~@134 pink@30 ~@2 pink@109 ~@2 pink@58 ~@34 pink@81 ~@68\\\")\\n  .lpf(\\\"1400@62 800@2 700@62 800@2 2600@49 800@2 900@54 800@12 900@66 800@64 1000@67 800@134 500@30 800@2 1800@109 800@2 2400@58 800@34 900@81 800@68\\\")\\n  .velocity(\\\"0.8@62 0@2 0.55@62 0@2 0.6@49 0@2 0.35@54 0@12 0.4@66 0@64 0.42@67 0@134 0.35@30 0@2 0.85@109 0@2 0.6@58 0@34 0.38@81 0@68\\\")\\n  .slow(15)\\n  .attack(0.9).release(1.6)\\n  .gain(0.55)\\n\\n// paws: the gallop's hind and front landings, the pounce, the dull thud\\n$: s(\\\"~@480 bd@4 ~@28 lt@4 ~@92 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 hh@4 bd@4 ~@220\\\")\\n  .velocity(\\\"0@480 0.55@4 0@28 0.6@4 0@92 0.42@4 0.30333333333333334@4 0.42@4 0.31@4 0.42@4 0.31666666666666665@4 0.42@4 0.3233333333333333@4 0.42@4 0.32999999999999996@4 0.42@4 0.33666666666666667@4 0.42@4 0.3433333333333333@4 0.42@4 0.35@4 0.42@4 0.3566666666666667@4 0.42@4 0.36333333333333334@4 0.42@4 0.37@4 0.42@4 0.37666666666666665@4 0.42@4 0.3833333333333333@4 0.42@4 0.39@4 0.42@4 0.39666666666666667@4 0.42@4 0.4@4 0.6@4 0@220\\\")\\n  .lpf(\\\"9000@480 9000@4 9000@28 260@4 9000@92 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@4 9000@220\\\")\\n  .slow(15)\\n  .bank('RolandTR808')\\n  .gain(0.65)\\n\",\"bpm\":80,\"durationSec\":45,\"renderDurationSec\":45,\"cps\":0.3333333333333333,\"cycles\":15,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+</body>
+</html>
