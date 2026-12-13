@@ -191,7 +191,8 @@ export const CATEGORIES = {
       { slug: 'eyepoint-lane', added: '2026-11-18', name: 'eyepoint.lane()', color: '#d8361d', desc: 'paint messages across a lane above the sea that only join up from one seat // move boards to catch the paint, break it into shards for the watchman, and look through every eye before you lay it' },
       { slug: 'wolf-note', added: '2026-11-19', name: 'wolf.note()', color: '#c9a24a', desc: 'bow a cello whose string is simulated sample by sample // chart where it speaks, whistles and crunches, then find the note that howls and hang a brass collar to move the wolf before dawn' },
       { slug: 'safe-light', added: '2026-11-22', name: 'safe.light()', color: '#ff5a32', desc: 'print three cat negatives under a red safelamp // test strips, filter grades, a dodger and a burning card, then rock the tray while the picture comes up out of nothing' },
-      { slug: 'sunpatch-cascade', added: '2026-11-28', name: 'sunpatch.cascade()', color: '#ffb15a', desc: 'put each cat in a warm patch of light, live global illumination by radiance cascades on your GPU // drag lamps, paint soot that shadows and chalk that bounces, then x-ray the cascades' }
+      { slug: 'sunpatch-cascade', added: '2026-11-28', name: 'sunpatch.cascade()', color: '#ffb15a', desc: 'put each cat in a warm patch of light, live global illumination by radiance cascades on your GPU // drag lamps, paint soot that shadows and chalk that bounces, then x-ray the cascades' },
+      { slug: 'lambda-perch', added: '2026-12-13', name: 'lambda.perch()', color: '#f0b455', desc: 'hold a thousand-kilo core on half-kilo motes with augmented vertex block descent, live // hang it from a rope that barely stretches, then read lambda and snap a bridge on purpose' }
     ]
   }
 }
