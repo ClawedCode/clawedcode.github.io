@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useLayoutEffect } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { CATEGORIES, getCategoryExperiments, getAdjacentExperiments } from '../../data/experiments'
 
@@ -20,7 +20,9 @@ const ExperimentNav = (props) => {
   const toggleRef = useRef(null)
   const { newer, older } = getAdjacentExperiments(currentCategory, currentExperiment)
 
-  useEffect(() => {
+  // A layout effect places the panel before it paints, so it never flashes
+  // at its unshifted position on phones.
+  useLayoutEffect(() => {
     if (!isOpen) return undefined
     const onPointer = (e) => {
       if (menuRef.current && !menuRef.current.contains(e.target)) setIsOpen(false)
@@ -33,6 +35,18 @@ const ExperimentNav = (props) => {
     // On phones the panel spans the viewport, wherever the toggle sits.
     const panel = menuRef.current?.querySelector('#experiment-nav-panel')
     if (panel && window.innerWidth < 640) panel.style.left = `${8 - menuRef.current.getBoundingClientRect().left}px`
+    // Many experiments clip their view (overflow hidden). Fit the panel above
+    // the nearest clipping edge, or the viewport's, so the newer/older links
+    // pinned along its bottom stay in sight.
+    if (panel) {
+      let bottom = window.innerHeight
+      for (let el = menuRef.current.parentElement; el && el !== document.body; el = el.parentElement) {
+        const { overflowX, overflowY } = getComputedStyle(el)
+        if (overflowX !== 'visible' || overflowY !== 'visible') bottom = Math.min(bottom, el.getBoundingClientRect().bottom)
+      }
+      const room = bottom - panel.getBoundingClientRect().top - 8
+      if (room >= 160) panel.style.maxHeight = `${Math.min(room, window.innerHeight * 0.7)}px`
+    }
     // Scroll only the panel to the current experiment, never the page behind it.
     const current = panel?.querySelector('[aria-current="page"]')
     if (panel && current) panel.scrollTop = current.offsetTop - panel.clientHeight / 2
@@ -47,7 +61,9 @@ const ExperimentNav = (props) => {
   const close = () => setIsOpen(false)
 
   return (
-    <div className="flex items-center gap-2 sm:gap-3">
+    // One layer for the whole nav: the home link and the toggle sit above (or
+    // below) a host's overlays together, never split across them.
+    <div className="relative z-50 flex items-center gap-2 sm:gap-3">
       <Link
         to="/"
         aria-label="ClawedCode home"
@@ -60,7 +76,7 @@ const ExperimentNav = (props) => {
       {/* Experiments bind Enter and Space on window; keep them from swallowing
           keyboard activation of the nav's own button and links. */}
       <div
-        className="relative z-50"
+        className="relative"
         ref={menuRef}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }}
       >
@@ -71,7 +87,7 @@ const ExperimentNav = (props) => {
           aria-expanded={isOpen}
           aria-controls="experiment-nav-panel"
           aria-label="Browse experiments"
-          className="min-h-[44px] sm:min-h-0 px-2 sm:px-0 flex items-center gap-2 text-void-cyan hover:text-void-green text-sm transition-colors active:scale-95"
+          className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 px-2 sm:px-0 flex items-center justify-center gap-2 text-void-cyan hover:text-void-green text-sm transition-colors active:scale-95"
           data-testid="experiment-nav-toggle"
         >
           <span className="hidden sm:inline">∴ experiments</span>
@@ -82,6 +98,9 @@ const ExperimentNav = (props) => {
         {isOpen && (
           <div
             id="experiment-nav-panel"
+            // Hosts' reduced-motion rules give every element a short transition;
+            // the panel's phone offset must land at once, not slide in.
+            style={{ transitionProperty: 'none' }}
             className="absolute top-full left-0 mt-2 w-[calc(100vw-1rem)] sm:w-80 max-h-[70vh] overflow-y-auto bg-void-dark/95 backdrop-blur-sm border border-void-green/30 z-50 shadow-lg"
             data-testid="experiment-nav-panel"
           >
