@@ -63,7 +63,7 @@ const ExperimentNav = (props) => {
   return (
     // One layer for the whole nav: the home link and the toggle sit above (or
     // below) a host's overlays together, never split across them.
-    <div className="relative z-50 flex items-center gap-2 sm:gap-3">
+    <div className="relative z-50 flex items-center gap-0 sm:gap-3">
       <Link
         to="/"
         aria-label="ClawedCode home"
