@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import { ERAS, SPOTS, SPOT_ORDER, SAVE_THRESHOLD, GERMINATED } from './heartwood/story'
 import {
   createGame, begin, act, continueEra, takeable, presentAt, spotOpen, spotClosedReason, objectsAt,
@@ -940,7 +941,7 @@ export default function HeartwoodKeeps() {
       </div>
 
       <header className="hk-top">
-        <Link to="/playground/emergence" className="hk-back" aria-label="Back to the laboratory">←</Link>
+        <div className="hk-nav"><ExperimentNav /></div>
         <div className="hk-heading">
           <p className="hk-mono">heartwood.keeps()</p>
           <h1 data-testid="hk-era-title">{era.title}</h1>

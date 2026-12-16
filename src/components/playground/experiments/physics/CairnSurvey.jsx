@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import {
   CAIRNS, CAIRN, DAYS, READINGS_PER_DAY, WEATHER, SHEET, VILLAGE, BASELINE, EYE,
   adjustNetwork, bearingTo, canSee, contours, cutRoad, formatBearing, instrumentNoise,
@@ -611,7 +611,7 @@ const CairnSurvey = () => {
         <canvas ref={canvasRef} className="cs-canvas" />
         <div className="cs-vignette" aria-hidden="true" />
         <header className="cs-top">
-          <Link to="/playground/physics" className="cs-back" aria-label="Back to void physics">←</Link>
+          <div className="cs-nav"><ExperimentNav /></div>
           <div className="cs-title">
             <strong>cairn.survey()</strong>
             <span>{phase === 'ending' ? 'the road is cut' : `${CAIRN[station].name} · ${weather.name}`}</span>

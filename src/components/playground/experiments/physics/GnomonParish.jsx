@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import * as THREE from 'three'
 import {
   CHAPTERS, SEASONS, SIZE, HOURS, LEVEL, HALF, HOUR_NAMES,
@@ -904,7 +904,7 @@ export default function GnomonParish() {
       data-testid="gnomon-parish"
     >
       <header className="gp-head">
-        <Link to="/playground/physics" className="gp-back">← laboratory</Link>
+        <div className="gp-nav"><ExperimentNav /></div>
         <div className="gp-cartouche">
           <span className="gp-kicker">gnomon.parish() · day {DAY_NUMERALS[chapterIndex]} of III · {SEASONS[chapter.season].name}</span>
           <h1>{chapter.title}</h1>

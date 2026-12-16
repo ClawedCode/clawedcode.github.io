@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import './BorrowedTomorrow.css'
 
 const START = '0,3'
@@ -115,7 +115,7 @@ export default function BorrowedTomorrow() {
 
   return <main ref={worldRef} className={`bt-world bt-${status}`} tabIndex={0} aria-label="Borrowed tomorrow. Arrow keys walk, W waits, B bottles a journey." onKeyDown={keyDown}>
     <header className="bt-masthead">
-      <Link to="/playground/emergence" className="bt-back">← laboratory</Link>
+      <div className="bt-nav"><ExperimentNav /></div>
       <span>A CHART FOR SEVERAL SELVES</span>
       <button onClick={() => { reset(); setAwake(false) }}>restart atlas</button>
     </header>

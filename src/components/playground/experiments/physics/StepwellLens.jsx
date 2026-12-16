@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import * as THREE from 'three'
 import {
   HALF, POOL, N, DX, TIERS, TIER_RISE, TIER_RUN, RIM, RIM_OUT, TERRACES, MASK_N, depthAt, formatClock
@@ -1457,7 +1457,7 @@ export default function StepwellLens() {
       </div>
 
       <header className="swl-top">
-        <Link to="/playground/physics" className="swl-back">← laboratory</Link>
+        <div className="swl-nav"><ExperimentNav /></div>
         <div className="swl-title">
           <h1>stepwell.lens()</h1>
           <p>bend the sun through water</p>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import * as THREE from 'three'
 import {
   PLAN, W, H, CREAKS, CREAK_LOUDNESS, ITEMS, NEST, START, CLOCK, FRIDGE, WINDOWS, DOORS,
@@ -1323,7 +1323,7 @@ export default function SmallHours() {
       <div className="sh-stage" ref={mountRef} data-playground-surface data-testid="small-hours-house" />
 
       <header className="sh-top">
-        <Link to="/playground/consciousness" className="sh-back">← laboratory</Link>
+        <div className="sh-nav"><ExperimentNav /></div>
         <div className="sh-title">
           <h1>small.hours()</h1>
           <p>a sleeping house, heard from the floor</p>

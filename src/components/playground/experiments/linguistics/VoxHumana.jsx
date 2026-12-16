@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import {
   N, VOWELS, GROUPS, CONSONANTS, ROTTED_VOWELS, T_MIN, T_SPAN, freshArt, shapeTube, slewArt, createSpeaker, tongueLimit
 } from './vox/articulate'
@@ -1297,7 +1297,7 @@ export default function VoxHumana() {
       {phase !== 'intro' && (
         <header ref={slateRef} className="vh-slate" data-testid="vh-slate">
           <div className="vh-slate-top">
-            <Link to="/playground/linguistics" className="vh-back" aria-label="Back to the laboratory">←</Link>
+            <div className="vh-nav"><ExperimentNav /></div>
             <h1 className="vh-night" data-testid="vh-night">
               <span className="vh-num">{phase === 'open' ? '—' : night.numeral}</span> {phase === 'open' ? 'open stage' : night.title}
             </h1>
@@ -1456,9 +1456,9 @@ export default function VoxHumana() {
         </div>
       )}
 
+      {phase === 'intro' && <div className="vh-corner-nav"><ExperimentNav /></div>}
       {phase === 'intro' && (
         <section className="vh-card vh-intro" data-testid="vh-intro">
-          <Link to="/playground/linguistics" className="vh-back-intro">← laboratory</Link>
           <p className="vh-eyebrow">six nights · one hired hall</p>
           <h1>vox.humana()</h1>
           <p className="vh-lede">You have bought a speaking machine for the freight. Shape its throat by hand, pin what you find to the organ stops, and play words through them. The hall has not been told what you meant. It writes down what it hears.</p>

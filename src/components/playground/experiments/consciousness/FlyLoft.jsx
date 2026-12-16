@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import { SHOWS, PIECES, SEATS, pipeRange, placePieces, linesOf } from './flyloft/house.js'
 import { wedgeEnd, solveSeat } from './flyloft/sightlines.js'
 import { createScenery, drawView, SCENE_TINT } from './flyloft/paint.js'
@@ -692,7 +692,7 @@ export default function FlyLoft() {
       data-mode={mode}
     >
       <header className="fl-head">
-        <Link to="/playground/consciousness" className="fl-back" aria-label="Back to the laboratory">←</Link>
+        <div className="fl-nav"><ExperimentNav /></div>
         <div className="fl-title">
           <h1>fly.loft()</h1>
           <p><em>{show.title}</em> · {show.house}</p>

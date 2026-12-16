@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import { EVENTS, FACTS, JACK, JACKS, NIGHT_LENGTH, PAIRS } from './exchange/night-script'
 import {
   FLOOD_LEVEL, clearPair, choose, clockText, createNight, hintPins, insertPlug, isBusy,
@@ -713,7 +713,7 @@ export default function ExchangeNocturne() {
     >
       <div className="ex-flash" key={flash} aria-hidden="true" />
       <header className="ex-head">
-        <Link to="/playground/linguistics" className="ex-back">← laboratory</Link>
+        <div className="ex-nav"><ExperimentNav /></div>
         <div className="ex-title">
           <span className="ex-kicker">exchange.nocturne() · lantern hollow, the night the river rose</span>
           <h1>The night exchange</h1>

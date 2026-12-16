@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import { WINTERS, PATHS, DAYS, TRAINS, dayLabel, MONTH_TICKS, compass } from './slab/winters'
 import { runDream, hourLabel, diffEvents, GRAIN_NAMES } from './slab/sim'
 import { createPanorama, drawStrata, gullyPoint, GRAIN_COLORS, DANGER_COLORS, DANGER_NAMES, siColor } from './slab/render'
@@ -902,7 +902,7 @@ export default function SlabSeason() {
       data-offthread={offThread ? 'yes' : 'no'}
     >
       <header className="ss-head">
-        <Link to="/playground/physics" className="ss-back" aria-label="Back to the laboratory">←</Link>
+        <div className="ss-nav"><ExperimentNav /></div>
         <div className="ss-title">
           <h1>slab.season()</h1>
           <p>{winter.name}</p>

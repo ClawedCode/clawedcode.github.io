@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import {
   apply,
   createPacket,
@@ -692,7 +692,7 @@ const LetterlockPost = () => {
   return (
     <div className={`ll-root is-${phase} ${reduced ? 'll-reduced' : ''}`} data-testid="letterlock-post">
       <header className="ll-head">
-        <Link to="/playground/linguistics" className="ll-back">← laboratory</Link>
+        <div className="ll-nav"><ExperimentNav /></div>
         <div className="ll-title">
           <span className="ll-kicker">letterlock.post() · gull lane sorting room, the night before the boat</span>
           <h1>Fold it shut</h1>

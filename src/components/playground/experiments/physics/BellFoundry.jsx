@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import ExperimentNav from '../../ExperimentNav'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import {
@@ -1155,7 +1155,7 @@ export default function BellFoundry() {
       data-testid="bell-foundry"
     >
       <header className="bf-head">
-        <Link to="/playground/physics" className="bf-back">← laboratory</Link>
+        <div className="bf-nav"><ExperimentNav /></div>
         <div className="bf-title">
           <span className="bf-kicker">bell.foundry() · a ring of four in D</span>
           <h1>{phase === 'tower' || phase === 'ending' ? 'Ringing chamber' : phase === 'intro' ? 'The bell foundry' : `${bell.name} in ${bell.note}`}</h1>

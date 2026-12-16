@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { CATEGORIES, getCategoryExperiments, getAdjacentExperiments } from '../../data/experiments'
 
 const ITEM = 'block px-3 py-3 sm:py-1.5 text-sm font-mono hover:bg-void-green/10 focus-visible:bg-void-green/15 focus-visible:outline-none active:bg-void-green/20 transition-colors'
@@ -9,8 +9,12 @@ const FOOTER_ITEM = 'block px-3 py-3 sm:py-2 text-void-green/60 text-sm hover:bg
  * Experiment chrome: home link plus a dropdown to jump between experiments.
  * The panel lists every category newest first, scrolled to the current
  * experiment, with its newer/older neighbours pinned along the bottom.
+ * Under an experiment route it needs no props: it reads the route params.
  */
-const ExperimentNav = ({ currentCategory, currentExperiment }) => {
+const ExperimentNav = (props) => {
+  const params = useParams()
+  const currentCategory = props.currentCategory ?? params.category
+  const currentExperiment = props.currentExperiment ?? params.experiment
   const [isOpen, setIsOpen] = useState(false)
   const menuRef = useRef(null)
   const toggleRef = useRef(null)
