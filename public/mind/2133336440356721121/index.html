@@ -1,0 +1,1395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=900, initial-scale=1">
+<title>through horn</title>
+<style>html,body{margin:0;width:900px;height:900px;overflow:hidden;background:#ece2c9}canvas{display:block;width:900px;height:900px}</style>
+
+    <style id="render-900x900-expand">
+      .max-w-xs, .max-w-sm, .max-w-md, .max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, .max-w-4xl, .max-w-5xl,
+      .cyber-panel, .glass-panel, .interactive-layer, [class*="panel"] {
+        max-width: none !important;
+        width: 100% !important;
+      }
+      html, body {
+        width: 900px;
+        height: 900px;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+    </style>
+  
+</head>
+<body>
+<canvas id="c" data-testid="through-horn-plate" width="900" height="900"></canvas>
+<script>
+(function () {
+'use strict';
+// through horn. Ansbach, 15 December 1612. A hand-tinted copperplate engraving that zooms
+// through Simon Marius's telescope into the smudge in Andromeda, resolves a density-wave
+// galaxy computed from 93,500 orbits, and comes back out through the candle in the horn
+// lantern the cat was sitting beside. Perfect loop: renderFrame(0) equals renderFrame(48).
+const DUR = 48;
+const cvs = document.getElementById('c');
+const gl = cvs.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: false });
+gl.getExtension('EXT_color_buffer_float');
+gl.getExtension('OES_texture_float_linear');
+
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const lerp = (a, b, t) => a + (b - a) * t;
+const sst = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const s5 = x => { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function gauss(r) { const u = Math.max(1e-9, r()), v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283185307179586 * v); }
+
+// hero coordinates: the poster frame, 900 x 900, y down
+const AF = [520, 218], KF = 32;    // the smudge in the window; hero px per galaxy unit
+const AR = [300, 620], KR = 64;    // the candle behind the horn
+const GDEEP = 400;                 // screen px per galaxy unit at the climax
+const CATBOX = [362, 440, 280, 316], CRES = 3;
+
+// Timeline: every value is a pure function of t.
+const TAU_N = 48 * 50 + 1, TAU = new Float32Array(TAU_N);
+(function () { let acc = 0; for (let i = 0; i < TAU_N; i++) { const t = i / 50; TAU[i] = acc; const rate = sst(12, 21, t) * (1 - sst(39.5, 42, t)); acc += rate / 50 * 0.055; } })();
+const tauAt = t => { const x = clamp(t, 0, 48) * 50, i = Math.min(TAU_N - 2, Math.floor(x)); return lerp(TAU[i], TAU[i + 1], x - i); };
+
+function state(tIn) {
+  let t = tIn % DUR; if (t < 0) t += DUR;
+  const s = { t };
+  const lgF = Math.log2(KF), lgR = Math.log2(KR), lgD = Math.log2(GDEEP), lgHold = lgD + 0.2;
+  let lg; const ret = t >= 33 && t < 45;
+  if (t < 4.5) lg = lgF;
+  else if (t < 27) { const x = (t - 4.5) / 22.5; lg = lgF + (lgD - lgF) * (0.5 - 0.5 * Math.cos(Math.PI * Math.pow(x, 0.92))); }
+  else if (t < 36) lg = lgD + (lgHold - lgD) * s5((t - 27) / 9);
+  else if (t < 45) lg = lgHold + (lgR - lgHold) * s5((t - 36) / 9);
+  else lg = lgR;
+  const G = Math.pow(2, lg);
+  const K = ret ? KR : KF, A = ret ? AR : AF;
+  let z = G / K;
+  if (!ret && t >= 45) z = 1;
+  let sa;
+  if (!ret) {
+    if (t >= 45) sa = AF.slice();
+    else { const u = s5(clamp(Math.log2(z) / 2.3, 0, 1)); sa = [lerp(AF[0], 450, u), lerp(AF[1], 450, u)]; }
+  } else {
+    const lzMax = lgHold - lgR; const u = s5(clamp(1 - Math.log2(z) / lzMax, 0, 1));
+    sa = [lerp(450, AR[0], u), lerp(450, AR[1], u)];
+  }
+  s.z = z; s.G = z * K; s.K = K; s.A = A; s.ret = ret ? 1 : 0;
+  s.cam = [A[0] - (sa[0] - 450) / z, A[1] - (sa[1] - 450) / z];
+  s.sa = sa;
+  s.heroW = ret ? sst(36.6, 39.8, t) : (t < 33 ? 1 - sst(15, 21, t) : 1);
+  if (!ret && t >= 45) s.heroW = 1;
+  s.reveal = t >= 45 ? 0 : sst(13, 27, t);
+  let eye = 2400;
+  if (!ret && t < 33) {
+    const close = s5((t - 6.4) / 4.6), open = s5((t - 17.6) / 4.4);
+    eye = Math.exp(lerp(Math.log(2400), Math.log(410), close * (1 - open)));
+  }
+  s.eye = eye;
+  const incl = 72 - 22 * s5((t - 21) / 7.5) * (1 - s5((t - 31.5) / 5.5));
+  s.incl = incl * Math.PI / 180;
+  s.tau = t >= 45 ? 0 : tauAt(t);
+  s.galDyn = (t > 12 && t < 44.5) ? 1 : 0;
+  s.spiral = sst(25.5, 27.0, t) * (1 - sst(31.8, 34.6, t));
+  s.pat = OMP * s.tau;
+  s.glow = 1 + 0.035 * Math.sin(2 * Math.PI * t * 3 / 48) + 0.022 * Math.sin(2 * Math.PI * t * 7 / 48 + 1.3);
+  s.exp = 1.0;
+  return s;
+}
+
+// The galaxy: elliptical orbits whose orientation turns with radius (a density-wave
+// disc), a bulge, dust and young stars. The arms are where the orbits crowd.
+const NG = 320, GEXT = 1.6;
+const ND = 56000, NB = 15000, NY = 4500, NU = 18000, NT = ND + NB + NY + NU;
+const GA = new Float32Array(NT), GM = new Float32Array(NT), GTH = new Float32Array(NT), GFL = new Float32Array(NT),
+  GZ = new Float32Array(NT), GJX = new Float32Array(NT), GJY = new Float32Array(NT), GW = new Float32Array(NT), GOM = new Float32Array(NT);
+const GTY = new Uint8Array(NT);
+const TWIST = 5.2, OMP = 0.62;
+(function buildGalaxy() {
+  const r = rng(1612);
+  const fl = a => 1 - 0.24 * Math.exp(-Math.pow((a - 0.42) / 0.26, 2)) - 0.1 * Math.exp(-Math.pow(a / 0.12, 2));
+  let i = 0;
+  for (let k = 0; k < ND; k++, i++) {
+    let a; do { a = -0.26 * Math.log(Math.max(1e-6, r() * r())); } while (a > 1.3 || a < 0.03);
+    GA[i] = a; GM[i] = r() * 6.2831853; GTH[i] = TWIST * a; GFL[i] = fl(a);
+    GZ[i] = gauss(r) * 0.012 * (1 + a); GJX[i] = gauss(r) * 0.014; GJY[i] = gauss(r) * 0.014;
+    GW[i] = 0.75 + 0.5 * r(); GOM[i] = 1 / (a + 0.08); GTY[i] = 0;
+  }
+  for (let k = 0; k < NB; k++, i++) {
+    const u = Math.sqrt(r() * 0.97); let rr = 0.055 * u / (1 - u); if (rr > 0.55) rr = 0.55 * r();
+    const ct = 2 * r() - 1, st = Math.sqrt(1 - ct * ct), ph = r() * 6.2831853;
+    GA[i] = rr * st; GM[i] = ph; GZ[i] = rr * ct * 0.72; GTH[i] = 0; GFL[i] = 1;
+    GJX[i] = 0; GJY[i] = 0; GW[i] = 1.3; GOM[i] = 1.6; GTY[i] = 1;
+  }
+  for (let k = 0; k < NY; k++, i++) {
+    const a = 0.26 + 0.86 * Math.pow(r(), 0.8);
+    GA[i] = a; GM[i] = (r() < 0.5 ? 0 : Math.PI) + gauss(r) * 0.2; GTH[i] = TWIST * a; GFL[i] = fl(a);
+    GZ[i] = gauss(r) * 0.006; GJX[i] = gauss(r) * 0.01; GJY[i] = gauss(r) * 0.01; GW[i] = 0.6 + r(); GOM[i] = 0; GTY[i] = 2;
+  }
+  for (let k = 0; k < NU; k++, i++) {
+    const a = 0.16 + 0.95 * Math.pow(r(), 0.9);
+    GA[i] = a * 0.985; GM[i] = (r() < 0.5 ? 0 : Math.PI) - 0.34 + gauss(r) * 0.13; GTH[i] = TWIST * a; GFL[i] = fl(a);
+    GZ[i] = gauss(r) * 0.004; GJX[i] = gauss(r) * 0.009; GJY[i] = gauss(r) * 0.009; GW[i] = 1; GOM[i] = 0; GTY[i] = 3;
+  }
+})();
+
+const galBuf = new Float32Array(NG * NG * 4), galTmp = new Float32Array(NG * NG * 4);
+const STIP_MAX = 9000, stipX = new Float32Array(STIP_MAX), stipY = new Float32Array(STIP_MAX), stipW = new Float32Array(STIP_MAX);
+let stipN = 0;
+function galaxyGrid(tau, incl, blurR, wantStip) {
+  galBuf.fill(0); stipN = 0;
+  const ci = Math.cos(incl), si = Math.sin(incl), sc = NG / (2 * GEXT), lim = NG - 2;
+  const cp = Math.cos(OMP * tau), sp = Math.sin(OMP * tau);
+  for (let i = 0; i < NT; i++) {
+    const ty = GTY[i];
+    let X, Y, Z;
+    if (ty === 1) {
+      const ph = GM[i] + GOM[i] * tau; X = GA[i] * Math.cos(ph); Y = GA[i] * Math.sin(ph); Z = GZ[i];
+    } else {
+      const a = GA[i], M = GM[i] + GOM[i] * tau;
+      const x = a * Math.cos(M), y = a * GFL[i] * Math.sin(M);
+      const th = GTH[i], c = Math.cos(th), s = Math.sin(th);
+      const x1 = x * c - y * s, y1 = x * s + y * c;
+      X = x1 * cp - y1 * sp + GJX[i]; Y = x1 * sp + y1 * cp + GJY[i]; Z = GZ[i];
+    }
+    const sx = X * ci + Z * si, sy = Y;
+    if (wantStip && (ty === 2 || (ty === 0 && (i & 7) === 0)) && stipN < STIP_MAX) { stipX[stipN] = sx; stipY[stipN] = sy; stipW[stipN] = ty === 2 ? 1 : 0.55; stipN++; }
+    const gx = (sx + GEXT) * sc - 0.5, gy = (sy + GEXT) * sc - 0.5;
+    const ix = Math.floor(gx), iy = Math.floor(gy);
+    if (ix < 0 || iy < 0 || ix > lim || iy > lim) continue;
+    const fx = gx - ix, fy = gy - iy, ch = ty === 0 || ty === 1 ? 0 : ty === 3 ? 1 : 2;
+    const wv = ty === 3 ? 1 : GW[i];
+    const o = (iy * NG + ix) * 4 + ch;
+    galBuf[o] += wv * (1 - fx) * (1 - fy); galBuf[o + 4] += wv * fx * (1 - fy);
+    galBuf[o + NG * 4] += wv * (1 - fx) * fy; galBuf[o + NG * 4 + 4] += wv * fx * fy;
+  }
+  boxBlur(galBuf, galTmp, NG, blurR); boxBlur(galBuf, galTmp, NG, blurR);
+}
+function boxBlur(a, tmp, n, r) {
+  if (r < 1) return;
+  const inv = 1 / (2 * r + 1);
+  for (let y = 0; y < n; y++) {
+    const row = y * n * 4;
+    for (let c = 0; c < 3; c++) {
+      let acc = 0;
+      for (let k = -r; k <= r; k++) acc += a[row + clamp(k, 0, n - 1) * 4 + c];
+      for (let x = 0; x < n; x++) {
+        tmp[row + x * 4 + c] = acc * inv;
+        acc += a[row + Math.min(n - 1, x + r + 1) * 4 + c] - a[row + Math.max(0, x - r) * 4 + c];
+      }
+    }
+  }
+  for (let x = 0; x < n; x++) {
+    for (let c = 0; c < 3; c++) {
+      let acc = 0;
+      for (let k = -r; k <= r; k++) acc += tmp[clamp(k, 0, n - 1) * n * 4 + x * 4 + c];
+      for (let y = 0; y < n; y++) {
+        a[y * n * 4 + x * 4 + c] = acc * inv;
+        acc += tmp[Math.min(n - 1, y + r + 1) * n * 4 + x * 4 + c] - tmp[Math.max(0, y - r) * n * 4 + x * 4 + c];
+      }
+    }
+  }
+}
+
+// Stars: the window's sky (hero coordinates; more appear as the zoom deepens)
+// and the deep field around the galaxy (galaxy units).
+const heroStars = [];
+(function () {
+  const r = rng(2025);
+  for (let k = 0; k < 70; k++) heroStars.push([186 + r() * 548, 84 + r() * 590, 1 + r() * r() * 1.8, 0]);
+  heroStars.push([500, 238, 1.4, 0], [481, 255, 1.7, 0], [458, 279, 2.4, 0]);    // nu, mu, beta Andromedae
+  for (let oct = 1; oct <= 5; oct++) {
+    const half = 330 / Math.pow(2, oct - 1);
+    for (let k = 0; k < 70; k++) heroStars.push([AF[0] + (r() * 2 - 1) * half, AF[1] + (r() * 2 - 1) * half, 0.9 + r() * r() * 1.1, oct]);
+  }
+})();
+const deepStars = [];
+(function () { const r = rng(31); for (let k = 0; k < 1400; k++) deepStars.push([(r() * 2 - 1) * 6, (r() * 2 - 1) * 6, 0.8 + r() * r() * 1.6]); })();
+
+const starBuf = new Uint8Array(900 * 900 * 2);
+function stamp(px, py, rad, val, ch) {
+  const x0 = Math.max(0, Math.floor(px - rad - 1)), x1 = Math.min(899, Math.ceil(px + rad + 1));
+  const y0 = Math.max(0, Math.floor(py - rad - 1)), y1 = Math.min(899, Math.ceil(py + rad + 1));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const d = Math.hypot(x + 0.5 - px, y + 0.5 - py), a = clamp(rad + 0.5 - d, 0, 1) * val;
+    if (a <= 0) continue;
+    const o = (y * 900 + x) * 2 + ch, v = Math.round(a * 255);
+    if (v > starBuf[o]) starBuf[o] = v;
+  }
+}
+
+// The cat, drawn each frame it is on screen, plus its signed distance field
+// (the engraving's contour lines follow the silhouette).
+const CW = CATBOX[2] * CRES, CH = CATBOX[3] * CRES;
+const catTone = document.createElement('canvas'); catTone.width = CW; catTone.height = CH;
+const ctT = catTone.getContext('2d');
+const catMask = document.createElement('canvas'); catMask.width = CW; catMask.height = CH;
+const ctM = catMask.getContext('2d', { willReadFrequently: true });
+const sdBuf = new Float32Array(CW * CH), edtA = new Float32Array(CW * CH), edtB = new Float32Array(CW * CH);
+const MX = Math.max(CW, CH);
+const dtF = new Float32Array(MX), dtD = new Float32Array(MX), dtZ = new Float32Array(MX + 1), dtV = new Int32Array(MX);
+function dt1d(n) {
+  let k = 0; dtV[0] = 0; dtZ[0] = -1e20; dtZ[1] = 1e20;
+  for (let q = 1; q < n; q++) {
+    let s = ((dtF[q] + q * q) - (dtF[dtV[k]] + dtV[k] * dtV[k])) / (2 * q - 2 * dtV[k]);
+    while (s <= dtZ[k]) { k--; s = ((dtF[q] + q * q) - (dtF[dtV[k]] + dtV[k] * dtV[k])) / (2 * q - 2 * dtV[k]); }
+    k++; dtV[k] = q; dtZ[k] = s; dtZ[k + 1] = 1e20;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) { while (dtZ[k + 1] < q) k++; const d = q - dtV[k]; dtD[q] = d * d + dtF[dtV[k]]; }
+}
+function edt(f, w, h) {
+  for (let x = 0; x < w; x++) { for (let y = 0; y < h; y++) dtF[y] = f[y * w + x]; dt1d(h); for (let y = 0; y < h; y++) f[y * w + x] = dtD[y]; }
+  for (let y = 0; y < h; y++) { const o = y * w; for (let x = 0; x < w; x++) dtF[x] = f[o + x]; dt1d(w); for (let x = 0; x < w; x++) f[o + x] = dtD[x]; }
+}
+
+function catPose(t) {
+  const sp = t > 24 ? t - 48 : t;    // seam-centred clock
+  const pose = {};
+  pose.tail = 0.22 * Math.sin(2 * Math.PI * t / 6) + 0.1 * Math.sin(2 * Math.PI * t / 4 + 0.7);
+  const ef = sp + 3.6; pose.ear = ef > 0 && ef < 0.5 ? Math.sin(Math.PI * ef / 0.5) * 0.28 : 0;
+  let bl = 0; if (sp > -2.0 && sp < -0.7) bl = sp < -1.55 ? s5((sp + 2.0) / 0.45) : sp < -1.25 ? 1 : 1 - s5((sp + 1.25) / 0.55);
+  pose.blink = bl;
+  return pose;
+}
+
+function tailPts(pose) {
+  const pts = [], a = pose.tail;
+  for (let i = 0; i <= 40; i++) {
+    const u = i / 40;
+    let x = 588 - 128 * u, y = 731 + 4 * Math.sin(u * 3.0);
+    if (u > 0.68) { const v = (u - 0.68) / 0.32, ang = v * (1.8 + a * 2.2); x = 588 - 128 * 0.68 - 34 * Math.sin(ang) / (1 + 0.2 * v); y = 731 + 3 - 34 * (1 - Math.cos(ang)) * 0.9; }
+    pts.push([x, y, lerp(15, 8, u)]);
+  }
+  return pts;
+}
+
+function drawCatShapes(ctx, pose, mode, withTail) {
+  // mode 0: silhouette only; mode 1: tone and features
+  ctx.fillStyle = mode === 0 ? '#fff' : 'rgb(20,0,0)';
+  ctx.beginPath();
+  ctx.moveTo(470, 600);
+  ctx.bezierCurveTo(515, 575, 575, 590, 598, 640);
+  ctx.bezierCurveTo(618, 685, 610, 728, 588, 735);
+  ctx.lineTo(478, 736);
+  ctx.bezierCurveTo(470, 700, 460, 650, 470, 600);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(452, 585);
+  ctx.bezierCurveTo(422, 610, 418, 650, 426, 690);
+  ctx.lineTo(424, 722);
+  ctx.bezierCurveTo(424, 735, 448, 737, 452, 728);
+  ctx.lineTo(456, 700);
+  ctx.lineTo(462, 726);
+  ctx.bezierCurveTo(463, 738, 492, 738, 490, 726);
+  ctx.bezierCurveTo(486, 690, 492, 640, 500, 605);
+  ctx.closePath();
+  ctx.fill();
+  if (withTail) for (const [x, y, r] of tailPts(pose)) { ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill(); }
+  ctx.beginPath();
+  ctx.moveTo(400, 552);
+  ctx.bezierCurveTo(396, 522, 418, 496, 452, 494);
+  ctx.bezierCurveTo(490, 492, 516, 512, 516, 546);
+  ctx.bezierCurveTo(516, 578, 494, 596, 456, 598);
+  ctx.bezierCurveTo(428, 598, 404, 586, 394, 570);
+  ctx.bezierCurveTo(390, 562, 396, 558, 400, 552);
+  ctx.fill();
+  const ea = pose.ear;
+  ctx.beginPath(); ctx.moveTo(404, 520); ctx.lineTo(414, 458); ctx.lineTo(452, 500); ctx.closePath(); ctx.fill();
+  ctx.save(); ctx.translate(492, 504); ctx.rotate(ea); ctx.translate(-492, -504);
+  ctx.beginPath(); ctx.moveTo(462, 500); ctx.lineTo(506, 452); ctx.lineTo(516, 524); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  if (mode === 0) return;
+  ctx.fillStyle = 'rgb(86,0,0)';
+  ctx.beginPath(); ctx.moveTo(408, 532); ctx.bezierCurveTo(414, 510, 432, 500, 452, 499); ctx.bezierCurveTo(436, 506, 424, 518, 420, 534); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(432, 612); ctx.bezierCurveTo(428, 630, 428, 652, 432, 672); ctx.bezierCurveTo(438, 650, 440, 630, 446, 612); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgb(52,0,0)';
+  ctx.beginPath(); ctx.moveTo(500, 596); ctx.bezierCurveTo(530, 584, 566, 592, 586, 622); ctx.bezierCurveTo(560, 600, 530, 596, 500, 602); ctx.closePath(); ctx.fill();
+  const linings = () => {
+    ctx.beginPath(); ctx.moveTo(412, 512); ctx.lineTo(417, 472); ctx.lineTo(440, 499); ctx.closePath(); ctx.fill();
+    ctx.save(); ctx.translate(492, 504); ctx.rotate(ea); ctx.translate(-492, -504);
+    ctx.beginPath(); ctx.moveTo(472, 500); ctx.lineTo(503, 466); ctx.lineTo(508, 514); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  };
+  ctx.fillStyle = 'rgb(150,0,0)'; linings();
+  const blink = pose.blink;
+  const eye = (cx, cy, rx, ry, px) => {
+    ctx.save();
+    ctx.beginPath(); ctx.ellipse(cx, cy, rx + 2.2, ry + 2.2, 0, 0, 6.2832); ctx.fillStyle = 'rgb(0,0,0)'; ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry * Math.max(0.02, 1 - blink), 0, 0, 6.2832); ctx.clip();
+    ctx.fillStyle = 'rgb(238,0,0)'; ctx.fillRect(cx - rx - 3, cy - ry - 3, rx * 2 + 6, ry * 2 + 6);
+    ctx.fillStyle = 'rgb(0,0,0)'; ctx.beginPath(); ctx.ellipse(cx + px, cy + 1, rx * 0.62, ry * 0.7, 0, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = 'rgb(255,0,0)'; ctx.beginPath(); ctx.ellipse(cx + px - rx * 0.28, cy - ry * 0.32, rx * 0.2, ry * 0.17, 0, 0, 6.2832); ctx.fill();
+    ctx.restore();
+  };
+  eye(423, 540, 12, 18, -3);
+  eye(470, 542, 18.5, 20, -4);
+  const nose = () => { ctx.beginPath(); ctx.moveTo(396, 560); ctx.lineTo(406, 559); ctx.lineTo(400, 567); ctx.closePath(); ctx.fill(); };
+  ctx.fillStyle = 'rgb(160,0,0)'; nose();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = 'rgb(0,80,0)';
+  if (blink < 0.98) {
+    ctx.beginPath(); ctx.ellipse(423, 540, 12, 18 * (1 - blink), 0, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(470, 542, 18.5, 20 * (1 - blink), 0, 0, 6.2832); ctx.fill();
+  }
+  ctx.fillStyle = 'rgb(0,170,0)'; linings(); nose();
+  ctx.strokeStyle = 'rgb(0,0,255)'; ctx.lineCap = 'round';
+  const wh = [[404, 570, 352, 560, 1.3], [405, 574, 350, 578, 1.2], [406, 578, 356, 596, 1.1],
+    [418, 576, 474, 572, 1.2], [418, 580, 478, 584, 1.1], [417, 584, 470, 598, 1.0]];
+  for (const [x0, y0, x1, y1, lw] of wh) {
+    ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo((x0 + x1) / 2, Math.min(y0, y1) - 6, x1, y1); ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// The body's distance field is cached; the tail (a chain of discs) is merged in each frame
+// inside its own small box and uploaded alone.
+const TBX = 448, TBY = 660, TBW = 160, TBH = 92;
+const tbx0 = (TBX - CATBOX[0]) * CRES, tby0 = (TBY - CATBOX[1]) * CRES, tbw = TBW * CRES, tbh = TBH * CRES;
+const bodySD = new Float32Array(CW * CH), tailSub = new Float32Array(tbw * tbh);
+let bodySig = '', toneSig = '', tailSig = '';
+function mergeTail(pose) {
+  const pts = tailPts(pose);
+  for (let j = 0; j < tbh; j++) {
+    const hy = (tby0 + j + 0.5) / CRES + CATBOX[1];
+    for (let i = 0; i < tbw; i++) {
+      const hx = (tbx0 + i + 0.5) / CRES + CATBOX[0];
+      let best = -1e9;
+      for (let k = 0; k < pts.length; k++) {
+        const p = pts[k], dx = hx - p[0], dy = hy - p[1];
+        const v = p[2] - Math.sqrt(dx * dx + dy * dy);
+        if (v > best) best = v;
+      }
+      const o = (tby0 + j) * CW + tbx0 + i, bsd = bodySD[o];
+      const m = best > bsd ? best : bsd;
+      tailSub[j * tbw + i] = m; sdBuf[o] = m;
+    }
+  }
+}
+function updateCat(pose) {
+  const bs = pose.ear.toFixed(4);
+  const bodyChanged = bs !== bodySig;
+  if (bodyChanged) {
+    bodySig = bs;
+    ctM.setTransform(1, 0, 0, 1, 0, 0); ctM.fillStyle = '#000'; ctM.fillRect(0, 0, CW, CH);
+    ctM.setTransform(CRES, 0, 0, CRES, -CATBOX[0] * CRES, -CATBOX[1] * CRES);
+    drawCatShapes(ctM, pose, 0, false);
+    const md = ctM.getImageData(0, 0, CW, CH).data;
+    for (let i = 0; i < CW * CH; i++) { const inside = md[i * 4] > 127; edtA[i] = inside ? 1e20 : 0; edtB[i] = inside ? 0 : 1e20; }
+    edt(edtA, CW, CH); edt(edtB, CW, CH);
+    for (let i = 0; i < CW * CH; i++) bodySD[i] = (edtA[i] > 0 ? Math.sqrt(edtA[i]) - 0.5 : 0.5 - Math.sqrt(edtB[i])) / CRES;
+    sdBuf.set(bodySD);
+  }
+  const ts = bs + '|' + pose.blink.toFixed(4);
+  if (ts !== toneSig) {
+    toneSig = ts;
+    ctT.setTransform(1, 0, 0, 1, 0, 0); ctT.globalCompositeOperation = 'source-over'; ctT.fillStyle = '#000'; ctT.fillRect(0, 0, CW, CH);
+    ctT.setTransform(CRES, 0, 0, CRES, -CATBOX[0] * CRES, -CATBOX[1] * CRES);
+    drawCatShapes(ctT, pose, 1, false);
+    ctT.globalCompositeOperation = 'source-over'; ctT.fillStyle = 'rgb(20,0,0)'; ctT.fillRect(TBX, TBY, TBW, TBH);
+    gl.activeTexture(gl.TEXTURE3); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, catTone);
+  }
+  const tl = pose.tail.toFixed(4);
+  if (bodyChanged || tl !== tailSig) {
+    tailSig = tl;
+    mergeTail(pose);
+    gl.activeTexture(gl.TEXTURE4);
+    if (bodyChanged) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, CW, CH, 0, gl.RED, gl.FLOAT, sdBuf);
+    else gl.texSubImage2D(gl.TEXTURE_2D, 0, tbx0, tby0, tbw, tbh, gl.RED, gl.FLOAT, tailSub);
+  }
+}
+
+// Static layers: the town's roofs behind the window, and the paper.
+const ROOMRES = 2;
+const roomCv = document.createElement('canvas'); roomCv.width = 900 * ROOMRES; roomCv.height = 900 * ROOMRES;
+(function drawRoofs() {
+  const c = roomCv.getContext('2d');
+  c.clearRect(0, 0, roomCv.width, roomCv.height);
+  c.setTransform(ROOMRES, 0, 0, ROOMRES, 0, 0);
+  const r = rng(77);
+  const ground = 712;
+  const houses = [];
+  let x = 168;
+  while (x < 760) {
+    const w = 46 + r() * 52, eave = ground - (14 + r() * 30), pitch = 0.95 + r() * 0.5;
+    houses.push({ x, w, eave, ridge: eave - w * 0.5 * pitch, gable: r() < 0.6, chim: r() < 0.5 ? x + w * (0.25 + r() * 0.5) : -1, lit: r() });
+    x += w - 3;
+  }
+  const tower = { x: 214, w: 34, top: 560, spire: 498 };
+  for (const h of houses) {
+    c.fillStyle = 'rgb(34,255,0)'; c.fillRect(h.x, h.eave, h.w, ground - h.eave + 2);
+    c.fillStyle = 'rgb(22,0,0)';
+    c.beginPath();
+    if (h.gable) { c.moveTo(h.x - 2, h.eave); c.lineTo(h.x + h.w / 2, h.ridge); c.lineTo(h.x + h.w + 2, h.eave); }
+    else { c.moveTo(h.x - 2, h.eave); c.lineTo(h.x + 8, h.ridge + 6); c.lineTo(h.x + h.w - 8, h.ridge + 6); c.lineTo(h.x + h.w + 2, h.eave); }
+    c.closePath(); c.fill();
+    if (h.chim > 0) { const cy = h.gable ? lerp(h.eave, h.ridge, 1 - Math.abs(h.chim - (h.x + h.w / 2)) / (h.w / 2)) : h.ridge + 6; c.fillRect(h.chim - 4, cy - 16, 8, 18); }
+  }
+  c.fillStyle = 'rgb(30,255,0)'; c.fillRect(tower.x, tower.top, tower.w, ground - tower.top);
+  c.fillStyle = 'rgb(18,0,0)'; c.beginPath(); c.moveTo(tower.x - 4, tower.top); c.lineTo(tower.x + tower.w / 2, tower.spire); c.lineTo(tower.x + tower.w + 4, tower.top); c.closePath(); c.fill();
+  c.fillStyle = 'rgb(235,255,0)';
+  for (const h of houses) if (h.lit > 0.55) { const wx = h.x + h.w * (0.3 + 0.4 * ((h.lit * 7) % 1)); c.fillRect(wx, h.eave + 6, 4, 5); }
+  c.fillRect(tower.x + 14, tower.top + 18, 5, 8);
+})();
+
+const paperBuf = new Uint8Array(900 * 900 * 4);
+(function makePaper() {
+  const r = rng(9);
+  const N = 256, lat = new Float32Array(N * N); for (let i = 0; i < N * N; i++) lat[i] = r();
+  const vn = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const a = lat[((yi & 255) * N) + (xi & 255)], b = lat[((yi & 255) * N) + ((xi + 1) & 255)], c = lat[(((yi + 1) & 255) * N) + (xi & 255)], d = lat[(((yi + 1) & 255) * N) + ((xi + 1) & 255)];
+    return lerp(lerp(a, b, u), lerp(c, d, u), v); };
+  for (let y = 0; y < 900; y++) for (let x = 0; x < 900; x++) {
+    const o = (y * 900 + x) * 4;
+    const fib = 0.5 * vn(x / 2.2, y / 7.5) + 0.3 * vn(x / 9 + 40, y / 13 + 11) + 0.2 * vn(x / 40 + 7, y / 40 + 3);
+    const gran = vn(x / 1.6 + 91, y / 1.6 + 17) * 0.6 + vn(x / 5 + 3, y / 5 + 70) * 0.4;
+    const wipe = vn(x / 90 + 5, y / 3.5 + 9);
+    paperBuf[o] = fib * 255; paperBuf[o + 1] = gran * 255; paperBuf[o + 2] = wipe * 255; paperBuf[o + 3] = 255;
+  }
+})();
+
+// flecks of light thrown by the pierced lantern cap onto the wall: the lantern's own constellation
+const SPOTS = new Float32Array(24 * 3);
+(function () {
+  const r = rng(5);
+  let k = 0;
+  for (let row = 0; row < 3; row++) for (let j = 0; j < 8; j++, k++) {
+    const th = (196 + j * 4.6 + row * 3.1 + (r() - 0.5) * 2.2) * Math.PI / 180;
+    const x = 136 - row * 40 - r() * 14;
+    const y = 530 + (x - 300) * Math.tan(th);
+    SPOTS[k * 3] = x; SPOTS[k * 3 + 1] = y; SPOTS[k * 3 + 2] = 2.5 + row * 0.9 + r() * 0.7;
+  }
+})();
+const fleckBuf = new Uint8Array(900 * 900);
+(function () {
+  for (let k = 0; k < 24; k++) {
+    const sx = SPOTS[k * 3], sy = SPOTS[k * 3 + 1], sz = SPOTS[k * 3 + 2];
+    const rx = Math.ceil(sz) + 2, ry = Math.ceil(sz / 0.72) + 2;
+    for (let y = Math.max(0, Math.floor(sy - ry)); y <= Math.min(899, Math.ceil(sy + ry)); y++)
+      for (let x = Math.max(0, Math.floor(sx - rx)); x <= Math.min(899, Math.ceil(sx + rx)); x++) {
+        const d = Math.hypot(x + 0.5 - sx, (y + 0.5 - sy) * 0.72) / sz;
+        const o = y * 900 + x;
+        fleckBuf[o] = Math.min(255, fleckBuf[o] + Math.round(255 * sst(1.0, 0.55, d)));
+      }
+  }
+})();
+
+// WebGL: one fullscreen fragment shader draws the whole plate.
+const VS = `#version 300 es
+in vec2 aP; void main(){ gl_Position = vec4(aP, 0.0, 1.0); }`;
+const FS = `#version 300 es
+precision highp float;
+out vec4 oc;
+uniform vec2 uCam; uniform float uZ; uniform vec2 uAnc; uniform float uK;
+uniform float uHeroW, uRet, uReveal, uHeroReveal, uEyeR, uGlow, uT, uExp, uCatOn, uSpiral, uIncl, uPat;
+uniform vec4 uCatBox;
+uniform vec2 uSA;
+uniform sampler2D uGal, uGalS, uRoom, uCat, uCatD, uStar, uPaper, uLight;
+#define SP 8.0
+const float GEXT = 1.6;
+const vec2 AF = vec2(520.0, 218.0);
+const float KF = 32.0;
+const vec2 LC = vec2(300.0, 620.0);
+const vec2 VP = vec2(460.0, 420.0);
+const vec4 ON = vec4(150.0, 40.0, 770.0, 740.0);
+const vec2 TA = vec2(930.0, 670.0);
+const vec2 TB = vec2(623.0, 331.0);
+const float TWIST = 5.2;
+const float SPK = 10.185916;
+float IZ;
+
+float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+float cov1(float d, float w) { return clamp(min(d + 0.5 * w, 0.5) - max(d - 0.5 * w, -0.5), 0.0, 1.0); }
+// Engraved lines along the level sets of phi (g = |grad phi| per screen px). Spacing stays
+// near SP px at any zoom: as the lines spread apart, new ones are cut between them.
+float hatch(float phi, float g, float c) {
+  if (c < 0.004) return 0.0;
+  g = max(g, 1e-6);
+  float u = log2(SP * g), n = floor(u), f = u - n;
+  float P = exp2(n), pf = P / g, per = 2.0 * pf;
+  float xc = phi / (2.0 * P);
+  float dc = abs(fract(xc + 0.5) - 0.5) * per;
+  float df = abs(fract(xc) - 0.5) * per;
+  float wc = c * pf * (1.0 + f), wf = c * pf * (1.0 - f);
+  wc *= smoothstep(0.1, 0.6, wc); wf *= smoothstep(0.1, 0.6, wf);
+  return clamp(cov1(dc, wc) + cov1(per - dc, wc) + cov1(df, wf) + cov1(per - df, wf), 0.0, 1.0);
+}
+float engrK(float c, float p1, float g1, float p2, float g2, float k) {
+  float a = hatch(p1, g1, min(c, 0.6));
+  float c2 = clamp((c - 0.55) / 0.45, 0.0, 1.0) * 0.72 * k;
+  float b = c2 > 0.0 ? hatch(p2, g2, c2) : 0.0;
+  return 1.0 - (1.0 - a) * (1.0 - b);
+}
+float engr(float c, float p1, float g1, float p2, float g2) {
+  float a = hatch(p1, g1, min(c, 0.6));
+  float c2 = clamp((c - 0.55) / 0.45, 0.0, 1.0) * 0.72;
+  float b = c2 > 0.0 ? hatch(p2, g2, c2) : 0.0;
+  return 1.0 - (1.0 - a) * (1.0 - b);
+}
+float sdBox(vec2 p, vec2 b) { vec2 d = abs(p) - b; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
+float sdTrap(vec2 p, float r1, float r2, float he) {
+  vec2 k1 = vec2(r2, he), k2 = vec2(r2 - r1, 2.0 * he);
+  p.x = abs(p.x);
+  vec2 ca = vec2(p.x - min(p.x, (p.y < 0.0) ? r1 : r2), abs(p.y) - he);
+  vec2 cb = p - k1 + k2 * clamp(dot(k1 - p, k2) / dot(k2, k2), 0.0, 1.0);
+  float s = (cb.x < 0.0 && ca.y < 0.0) ? -1.0 : 1.0;
+  return s * sqrt(min(dot(ca, ca), dot(cb, cb)));
+}
+float lampLight(vec2 w) { vec2 d = (w - LC) * vec2(1.0, 0.85); return uGlow / (1.0 + pow(length(d) / 150.0, 2.2)); }
+float edgeAA(float d) { return clamp(0.5 - d * uZ, 0.0, 1.0); }
+float contour(float d, float wpx) { float wd = clamp(wpx * uZ, 1.0, 3.2); return clamp(1.0 - abs(d * uZ) / (0.5 * wd) + 0.5, 0.0, 1.0); }
+float flecks(vec2 w, float amt) { return amt * uGlow * texture(uLight, w / 900.0).r; }
+
+vec4 galSample(sampler2D t, vec2 q) { vec2 uv = q / (2.0 * GEXT) + 0.5; if (any(lessThan(uv, vec2(0.002))) || any(greaterThan(uv, vec2(0.998)))) return vec4(0.0); return texture(t, uv); }
+float satellites(vec2 q) {
+  vec2 a = (q - vec2(0.17, 0.13)) / 0.028; vec2 b = (q - vec2(-0.56, -0.64)) / vec2(0.07, 0.11);
+  return 2.6 * exp(-dot(a, a)) + 0.5 * exp(-dot(b, b));
+}
+// brightness in x, young-star share in y, core share in z
+vec3 galBright(vec4 g, vec2 q, float reveal) {
+  float L = g.r * exp(-g.g * 0.7) * 0.045 + g.b * 0.22 + satellites(q) * smoothstep(0.35, 0.8, reveal);
+  float b = 1.0 - exp(-uExp * mix(1.25, 1.6, reveal) * pow(L, mix(0.62, 0.5, reveal)));
+  float th = mix(0.12, 0.0, reveal);
+  b = clamp((b - th) / (1.0 - th), 0.0, 1.0);
+  vec2 hq = q / vec2(0.5, 1.2);
+  b = max(b, (1.0 - reveal) * 0.56 * exp(-2.0 * dot(hq, hq)));
+  float young = clamp(g.b * 0.22 / max(L, 1e-4), 0.0, 1.0);
+  float core = smoothstep(0.55, 0.98, b);
+  return vec3(b, young, core);
+}
+
+struct Lay { float ink; vec3 tm; float lum; };
+Lay lay0() { Lay l; l.ink = 0.0; l.tm = vec3(1.0); l.lum = 0.0; return l; }
+Lay mixL(Lay a, Lay b, float t) { Lay l; l.ink = mix(a.ink, b.ink, t); l.tm = mix(a.tm, b.tm, t); l.lum = mix(a.lum, b.lum, t); return l; }
+
+const vec3 T_AMBER = vec3(1.0, 0.70, 0.34);
+const vec3 T_GOLD = vec3(1.0, 0.86, 0.56);
+const vec3 T_SKY = vec3(0.70, 0.77, 0.97);
+const vec3 T_BLUE = vec3(0.78, 0.86, 1.0);
+const vec3 T_ROSE = vec3(1.0, 0.66, 0.68);
+const vec3 T_EYE = vec3(1.0, 0.83, 0.22);
+
+// the sky with the galaxy in it; phi is always hero y, so the deep and hero skies share lines
+// lines that follow the arms: level sets of theta - TWIST r in the disc plane
+float spiralInk(vec2 q, float c) {
+  float ci = cos(uIncl), cp = cos(uPat), sp = sin(uPat);
+  vec2 X = vec2(q.x / ci, q.y);
+  vec2 d = vec2(X.x * cp + X.y * sp, -X.x * sp + X.y * cp);
+  float r = max(length(d), 1e-3);
+  float phi = SPK * (atan(d.y, d.x) - TWIST * r);
+  vec2 gd = SPK * (vec2(-d.y, d.x) / (r * r) - TWIST * d / r);
+  vec2 gX = vec2(gd.x * cp - gd.y * sp, gd.x * sp + gd.y * cp);
+  float g = length(vec2(gX.x / ci, gX.y)) * IZ / uK;
+  return hatch(phi, g, c);
+}
+Lay skyGal(vec2 w, vec2 q, vec4 g, float baseC, float reveal, float star, float spiral) {
+  Lay L = lay0();
+  vec3 gb = galBright(g, q, reveal);
+  float c = baseC * pow(1.0 - gb.x, 1.25);
+  float ink = hatch(w.y, IZ, c);
+  if (spiral > 0.001) {
+    float ms = spiral * (1.0 - smoothstep(0.9, 1.38, length(q / vec2(cos(uIncl), 1.0))));
+    if (ms > 0.001) ink = mix(ink, spiralInk(q, min(c * 1.08, 0.7)), ms);
+  }
+  L.ink = ink * (1.0 - star);
+  float rd = length(q / vec2(cos(uIncl), 1.0));
+  vec3 tg = mix(T_GOLD, T_BLUE, clamp(max(gb.y, smoothstep(0.3, 0.95, rd) * reveal) * 0.9, 0.0, 1.0));
+  L.tm = mix(T_SKY, tg, smoothstep(0.02, 0.35, gb.x));
+  L.tm = mix(L.tm, vec3(1.0, 0.95, 0.82), gb.z);
+  L.lum = gb.z * 0.8 + gb.x * 0.25 + star * 0.4;
+  return L;
+}
+
+Lay heroSky(vec2 w, float star) {
+  vec2 q = (w - AF) / KF;
+  vec4 g = uRet > 0.5 ? galSample(uGalS, q) : galSample(uGal, q);
+  float baseC = mix(0.5, 0.8, smoothstep(700.0, 90.0, w.y));
+  Lay L = skyGal(w, q, g, baseC, uHeroReveal, star, 0.0);
+  vec4 rm = texture(uRoom, w / 900.0);
+  if (rm.a > 0.003) {
+    Lay R = lay0();
+    float tone = rm.r / max(rm.a, 0.05);
+    bool lit = tone > 0.6;
+    float c = lit ? 0.05 : 0.9 - tone;
+    if (rm.g / max(rm.a, 0.05) > 0.5) R.ink = engr(c, w.x, IZ, w.x * 0.6 + w.y * 0.8, IZ);
+    else R.ink = engr(c, w.x * 0.7 - w.y * 0.71, IZ, w.x * 0.7 + w.y * 0.71, IZ);
+    R.tm = lit ? T_AMBER : vec3(0.92, 0.94, 1.0);
+    R.lum = lit ? 0.9 : 0.0;
+    L = mixL(L, R, clamp(rm.a * 1.15, 0.0, 1.0));
+  }
+  return L;
+}
+
+// the window opening in a deep wall: sky, reveals, wall, sill
+Lay architecture(vec2 w, float star) {
+  float lamL = (w.x - VP.x) / (ON.x - VP.x), lamR = (w.x - VP.x) / (ON.z - VP.x);
+  float lamT = (w.y - VP.y) / (ON.y - VP.y), lamB = (w.y - VP.y) / (ON.w - VP.y);
+  float lam = max(max(lamL, lamR), max(lamT, lamB));
+  float fw = max(fwidth(lam), 1e-5);
+  float inFar = clamp((0.9 - lam) / fw + 0.5, 0.0, 1.0);
+  float inNear = clamp((1.0 - lam) / fw + 0.5, 0.0, 1.0);
+  float li = lampLight(w);
+  Lay L = lay0();
+  if (inFar > 0.0) L = heroSky(w, star);
+  if (inFar < 1.0 && inNear > 0.0) {
+    Lay R = lay0();
+    float tone, p1, p2;
+    if (lam == lamB) { tone = 0.12 + 0.95 * li; p1 = w.y; p2 = (w.x - VP.x) / lamB; }
+    else if (lam == lamL) { tone = 0.08 + 0.8 * li; p1 = w.x; p2 = (w.y - VP.y) / lamL; }
+    else if (lam == lamR) { tone = 0.05 + 0.45 * li; p1 = w.x; p2 = (w.y - VP.y) / lamR; }
+    else { tone = 0.04 + 0.3 * li; p1 = w.y; p2 = (w.x - VP.x) / lamT; }
+    tone = clamp(tone + flecks(w, 0.55), 0.0, 1.0);
+    float c = pow(1.0 - tone, 1.1) * 0.97;
+    float gp2 = length(vec2(dFdx(p2), dFdy(p2)));
+    R.ink = engr(c, p1, IZ, p2, max(gp2, 1e-5));
+    R.tm = mix(vec3(1.0), T_AMBER, clamp(li * 1.1, 0.0, 0.85));
+    R.lum = li * 0.3;
+    L = mixL(L, R, 1.0 - inFar);
+  }
+  if (inNear < 1.0) {
+    Lay Wl = lay0();
+    float tone = clamp(0.08 + 0.72 * li + flecks(w, 0.6), 0.0, 1.0);
+    float c = pow(1.0 - tone, 1.05) * 0.93;
+    Wl.ink = hatch(w.x + 1.6 * vnoise(w * 0.045) + 0.9 * vnoise(w * vec2(0.013, 0.11)), IZ, min(c * 0.96, 0.7));
+    Wl.tm = mix(vec3(1.0), T_AMBER, clamp(li * 1.2, 0.0, 0.85));
+    Wl.lum = li * 0.25;
+    L = mixL(L, Wl, 1.0 - inNear);
+    L.ink = max(L.ink, 0.85 * clamp(1.0 - abs((lam - 1.0) / fw), 0.0, 1.0));
+  }
+  float dS = sdBox(w - vec2(460.0, 755.0), vec2(330.0, 15.0));
+  float aS = edgeAA(dS);
+  if (aS > 0.0) {
+    Lay F = lay0();
+    float tone = 0.07 + 0.55 * lampLight(w + vec2(0.0, -30.0));
+    F.ink = engr(pow(1.0 - tone, 1.05), w.y, IZ, w.x * 0.8 - w.y * 0.6, IZ);
+    F.ink = max(F.ink, 0.9 * contour(dS, 1.4));
+    F.tm = mix(vec3(1.0), T_AMBER, clamp(li, 0.0, 0.8));
+    L = mixL(L, F, aS);
+  }
+  return L;
+}
+
+Lay telescope(vec2 w, out float al) {
+  Lay L = lay0(); al = 0.0;
+  vec2 ab = TB - TA; float len = length(ab); vec2 u = ab / len, n = vec2(-u.y, u.x);
+  vec2 d = w - TA; float s = dot(d, u), v = dot(d, n);
+  float sl = s / len;
+  float r = sl < 0.36 ? 13.0 : (sl < 0.7 ? 15.0 : 17.0);
+  if (sl > 0.925) r = 20.5;
+  float dT = max(abs(v) - r, max(-s, s - len));
+  const float PX = 704.0;
+  float ty = TA.y + (PX - TA.x) * ab.y / ab.x;
+  float dP = sdBox(w - vec2(PX, (ty + 18.0 + 726.0) * 0.5), vec2(6.5, (726.0 - ty - 18.0) * 0.5));
+  float dF = min(sdBox(w - vec2(PX - 12.0, ty + 6.0), vec2(3.0, 15.0)), sdBox(w - vec2(PX + 12.0, ty + 6.0), vec2(3.0, 15.0)));
+  dF = min(dF, sdBox(w - vec2(PX, ty + 19.0), vec2(15.0, 3.0)));
+  dF = min(dF, sdBox(w - vec2(PX, 724.0), vec2(26.0, 4.0)));
+  float dSt = min(dP, dF);
+  float aT = edgeAA(dT), aSt = edgeAA(dSt);
+  al = max(aT, aSt);
+  if (al <= 0.0) return L;
+  vec2 toL = normalize(LC - w);
+  if (aSt > 0.0 && dSt < dT) {
+    float tone = 0.16 + 0.55 * lampLight(w) + 0.18 * smoothstep(PX + 2.0, PX - 6.0, w.x);
+    L.ink = engr(1.0 - tone, w.x, IZ, w.y, IZ);
+    L.ink = max(L.ink, 0.9 * contour(dSt, 1.2));
+    L.tm = vec3(1.0, 0.9, 0.8);
+    return L;
+  }
+  float vr = clamp(v / r, -1.0, 1.0);
+  float side = sign(dot(n, toL));
+  float lit = clamp(vr * side, 0.0, 1.0);
+  float tone = 0.08 + 0.42 * lampLight(w) * 2.4 * lit + 0.11 * smoothstep(0.55, 0.95, -vr * side);
+  float band = 0.0;
+  for (int i = 0; i < 4; i++) { float sb = i == 0 ? 0.36 : i == 1 ? 0.70 : i == 2 ? 0.93 : 0.985; band = max(band, 1.0 - smoothstep(0.004, 0.009, abs(sl - sb))); }
+  tone = mix(tone, 0.55 + 0.3 * lit, band);
+  float ring = s + 0.3 * r * sqrt(max(0.0, 1.0 - vr * vr));
+  L.ink = engr(pow(1.0 - clamp(tone, 0.0, 1.0), 1.05), ring, IZ, v + s * 0.15, IZ);
+  L.ink = max(L.ink, 0.9 * contour(dT, 1.4));
+  L.tm = mix(vec3(0.95, 0.9, 0.85), T_GOLD, band);
+  L.lum = band * 0.25;
+  return L;
+}
+
+Lay lantern(vec2 w, out float al) {
+  Lay L = lay0(); al = 0.0;
+  vec2 l = w - vec2(300.0, 0.0);
+  if (abs(l.x) > 72.0 || w.y < 460.0 || w.y > 736.0) return L;
+  float dBody = sdBox(l - vec2(0.0, 638.0), vec2(55.0, 70.0));
+  float dBase = sdBox(l - vec2(0.0, 719.0), vec2(62.0, 10.5)) - 1.5;
+  float dRim = sdBox(l - vec2(0.0, 563.0), vec2(60.0, 6.0)) - 1.0;
+  float dCone = sdTrap(vec2(l.x, 534.0 - w.y), 59.0, 10.0, 24.0);
+  float dFin = sdBox(l - vec2(0.0, 505.0), vec2(5.0, 6.0));
+  float dRing = abs(length(l - vec2(0.0, 486.0)) - 14.5) - 3.0;
+  float dAll = min(min(min(dBody, dBase), min(dRim, dCone)), min(dFin, dRing));
+  al = edgeAA(dAll);
+  if (al <= 0.0) return L;
+  float li = lampLight(w);
+  float others = min(min(dBase, dRim), min(dCone, min(dFin, dRing)));
+  if (dBody <= others && dBody < 0.5) {
+    float sx = clamp(l.x / 55.0, -1.0, 1.0), th = asin(sx);
+    float strapD = 1e3;
+    for (int i = 0; i < 3; i++) { float tk = i == 0 ? -0.62 : i == 1 ? 0.26 : 1.12; strapD = min(strapD, abs(th - tk)); }
+    float edgeStrap = smoothstep(0.86, 0.95, abs(sx));
+    float strap = max(1.0 - smoothstep(0.06, 0.085, strapD), edgeStrap);
+    vec2 dl = w - LC;
+    float glow = uGlow * (1.05 * exp(-(dl.x * dl.x / 230.0 + dl.y * dl.y / 650.0)) + 0.6 * exp(-(dl.x * dl.x / 1900.0 + dl.y * dl.y / 3400.0)) + 0.22);
+    float cand = (1.0 - smoothstep(6.0, 10.0, abs(dl.x))) * smoothstep(8.0, 16.0, dl.y);
+    glow *= 1.0 - 0.38 * cand;
+    glow *= 0.5 + 0.5 * cos(th * 0.95);
+    float mott = vnoise(vec2(w.x * 0.09, w.y * 0.035)) * 0.6 + vnoise(w * 0.21) * 0.4;
+    glow *= 0.86 + 0.26 * mott;
+    float c = 0.62 * pow(clamp(1.0 - glow, 0.0, 1.0), 1.15);
+    float phiH = w.y + 1.4 * sin(w.x * 0.13 + 3.0 * vnoise(w * 0.02)) + 2.0 * vnoise(vec2(w.x * 0.03, w.y * 0.08));
+    Lay H = lay0();
+    H.ink = hatch(phiH, IZ, c);
+    H.tm = mix(T_AMBER, vec3(1.0, 0.94, 0.72), smoothstep(0.75, 1.1, glow));
+    H.lum = clamp(glow, 0.0, 1.3);
+    Lay S = lay0();
+    float stone = 0.06 + 0.1 * smoothstep(0.0, 1.0, glow);
+    S.ink = engr(1.0 - stone, w.x, IZ, w.y, IZ);
+    S.tm = vec3(1.0, 0.9, 0.8);
+    L = mixL(H, S, strap);
+    L.ink = max(L.ink, 0.8 * (1.0 - smoothstep(0.0, 0.012, abs(strapD - 0.075))) * (1.0 - edgeStrap));
+  } else if (dCone <= min(min(dBase, dRim), min(dFin, dRing)) && dCone < 0.5) {
+    float ang = atan(l.x, w.y - 486.0);
+    float rr = length(vec2(l.x, w.y - 486.0));
+    float tone = 0.07 + 0.08 * smoothstep(-40.0, 40.0, l.x);
+    L.ink = engr(1.0 - tone, ang * 110.0, 110.0 / max(rr, 1.0) * IZ, w.y, IZ);
+    L.tm = vec3(1.0, 0.92, 0.85);
+    float holes = 0.0;
+    for (int rIdx = 0; rIdx < 3; rIdx++) {
+      float hy = 548.0 - float(rIdx) * 13.0;
+      float hw = 59.0 - (558.0 - hy) * (49.0 / 48.0);
+      for (int j = 0; j < 9; j++) {
+        float a = -1.3 + float(j) * 0.325 + float(rIdx) * 0.16;
+        if (abs(a) > 1.32) continue;
+        vec2 hc = vec2(hw * sin(a), hy);
+        vec2 dd = (vec2(l.x, w.y) - hc) / vec2(2.3 * cos(a) + 0.4, 2.3);
+        holes = max(holes, 1.0 - smoothstep(0.7, 1.0, length(dd)));
+      }
+    }
+    L.ink *= 1.0 - holes;
+    L.tm = mix(L.tm, vec3(1.0, 0.86, 0.5), holes);
+    L.lum = holes * 1.1 * uGlow;
+  } else {
+    float curve = dBase < min(dRim, min(dFin, dRing)) ? 6.0 : 4.0;
+    float wrap = w.y - curve * sqrt(max(0.0, 1.0 - (l.x / 62.0) * (l.x / 62.0)));
+    float tone = 0.08 + 0.18 * exp(-pow((l.x + 18.0) / 16.0, 2.0)) + (dBase < 0.0 ? 0.35 * li : 0.0);
+    L.ink = engr(1.0 - clamp(tone, 0.0, 1.0), wrap, IZ, w.x, IZ);
+    L.tm = vec3(1.0, 0.92, 0.85);
+  }
+  float seams = min(min(abs(dBody), abs(dRim)), min(abs(dBase), abs(dCone)));
+  L.ink = max(L.ink, 0.92 * contour(seams, 1.3));
+  L.ink = max(L.ink, 0.92 * contour(dRing, 1.0));
+  return L;
+}
+
+Lay catLayer(vec2 w, out float al, out float whisk) {
+  Lay L = lay0(); al = 0.0; whisk = 0.0;
+  vec2 cuv = (w - uCatBox.xy) / uCatBox.zw;
+  if (any(lessThan(cuv, vec2(0.0))) || any(greaterThan(cuv, vec2(1.0)))) return L;
+  vec4 ct = texture(uCat, cuv);
+  whisk = ct.b;
+  float sd = texture(uCatD, cuv).r;
+  al = clamp(sd * uZ + 0.5, 0.0, 1.0);
+  if (al <= 0.0) return L;
+  vec2 tx = vec2(1.0 / (uCatBox.z * 3.0), 0.0);
+  float asp = uCatBox.z / uCatBox.w;
+  float gx = texture(uCatD, cuv + tx * 2.0).r - texture(uCatD, cuv - tx * 2.0).r;
+  float gy = texture(uCatD, cuv + tx.yx * 2.0 * asp).r - texture(uCatD, cuv - tx.yx * 2.0 * asp).r;
+  vec2 nrm = -normalize(vec2(gx, gy) + 1e-6);
+  vec2 toL = normalize(LC - w);
+  float li = lampLight(w);
+  float rim = smoothstep(0.1, 0.9, dot(nrm, toL)) * exp(-max(sd, 0.0) / 6.0) * li * 1.6;
+  float feat = smoothstep(0.25, 0.4, ct.r);
+  float tone = clamp(ct.r + rim * (1.0 - feat) + 0.12 * li * (1.0 - feat), 0.0, 1.0);
+  float c = pow(1.0 - tone, 0.95);
+  L.ink = engr(c, sd, IZ, w.x * 0.62 - w.y * 0.78, IZ);
+  L.ink = max(L.ink, 0.95 * contour(sd, 1.1) * (1.0 - smoothstep(0.0, 0.4, rim)));
+  float eyeT = clamp(1.0 - abs(ct.g - 0.314) / 0.15, 0.0, 1.0);
+  float roseT = smoothstep(0.5, 0.62, ct.g);
+  L.tm = mix(vec3(1.0), T_AMBER, clamp(rim * 0.8, 0.0, 0.8));
+  L.tm = mix(L.tm, T_EYE, eyeT);
+  L.tm = mix(L.tm, T_ROSE, roseT);
+  L.lum = eyeT * 0.55 * ct.r + rim * 0.2;
+  return L;
+}
+
+Lay heroLayer(vec2 w, float star) {
+  Lay L = architecture(w, star);
+  float a;
+  Lay T = telescope(w, a); if (a > 0.0) L = mixL(L, T, a);
+  Lay Ln = lantern(w, a); if (a > 0.0) L = mixL(L, Ln, a);
+  if (uCatOn > 0.5) {
+    float wh; Lay C = catLayer(w, a, wh);
+    if (a > 0.0) L = mixL(L, C, a);
+    if (wh > 0.0) { L.ink *= 1.0 - wh; L.tm = mix(L.tm, vec3(1.0), wh); }
+  }
+  return L;
+}
+
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, 900.0 - gl_FragCoord.y);
+  IZ = 1.0 / uZ;
+  vec2 w = uCam + (p - 450.0) * IZ;
+  vec4 st = texture(uStar, p / 900.0);
+  Lay L = lay0();
+  if (uHeroW < 0.999) {
+    vec2 q = (w - uAnc) / uK;
+    L = skyGal(w, q, galSample(uGal, q), 0.74, uReveal, st.g, uSpiral);
+  }
+  if (uHeroW > 0.001) {
+    float hw = uHeroW;
+    if (uRet > 0.5 && hw < 0.999) hw = smoothstep(0.0, 1.0, clamp(hw * 1.9 - 0.9 + 0.95 * length(p - uSA) / 640.0, 0.0, 1.0));
+    L = mixL(L, heroLayer(w, st.r), hw);
+  }
+  float ink = L.ink;
+  vec3 tm = L.tm; float lum = L.lum;
+  float de = length(p - 450.0) - uEyeR;
+  if (de > -12.0) {
+    float e = clamp(de + 0.5, 0.0, 1.0);
+    float eyeInk = engr(0.985, p.y, 1.0, p.x * 0.5 + p.y * 0.866, 1.0);
+    ink = mix(ink, eyeInk, e);
+    tm = mix(tm, vec3(1.0), e); lum *= 1.0 - e;
+    ink = max(ink, 0.9 * clamp(1.6 - abs(de + 1.5), 0.0, 1.0));
+  }
+  vec4 pt = texture(uPaper, p / 900.0);
+  vec3 PAPER = vec3(0.925, 0.886, 0.79);
+  vec3 INK = vec3(0.105, 0.085, 0.07);
+  vec3 paper = PAPER * (0.955 + 0.09 * pt.r);
+  float dp = sdBox(p - 450.0, vec2(426.0));
+  float inPlate = clamp(0.5 - dp, 0.0, 1.0);
+  float tintAmt = clamp(0.82 + 0.36 * pt.g, 0.0, 1.0);
+  vec3 col = paper * mix(vec3(1.0), tm, tintAmt);
+  col += vec3(0.075, 0.06, 0.025) * clamp(lum, 0.0, 1.4) * (1.0 - ink);
+  col *= 0.985 - 0.02 * pt.b;
+  col = mix(col, INK, ink);
+  vec3 margin = PAPER * (0.975 + 0.08 * pt.r);
+  col = mix(margin, col, inPlate);
+  col *= 1.0 - 0.07 * smoothstep(3.0, 0.0, abs(dp - 2.0)) * step(0.0, dp);
+  col += 0.03 * smoothstep(2.0, 0.0, abs(dp - 5.0));
+  oc = vec4(col, 1.0);
+}`;
+
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+const locP = gl.getAttribLocation(prog, 'aP'); gl.enableVertexAttribArray(locP); gl.vertexAttribPointer(locP, 2, gl.FLOAT, false, 0, 0);
+const U = {};
+for (const n of ['uCam', 'uZ', 'uAnc', 'uK', 'uHeroW', 'uRet', 'uReveal', 'uHeroReveal', 'uEyeR', 'uGlow', 'uT', 'uExp', 'uCatOn', 'uSpiral', 'uIncl', 'uPat', 'uCatBox', 'uSA', 'uGal', 'uGalS', 'uRoom', 'uCat', 'uCatD', 'uStar', 'uPaper', 'uLight']) U[n] = gl.getUniformLocation(prog, n);
+
+function mkTex(unit, filter) {
+  const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+mkTex(0, gl.LINEAR); mkTex(1, gl.LINEAR); mkTex(2, gl.LINEAR); mkTex(3, gl.LINEAR); mkTex(4, gl.LINEAR); mkTex(5, gl.LINEAR); mkTex(6, gl.LINEAR); mkTex(7, gl.LINEAR);
+gl.activeTexture(gl.TEXTURE7); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 900, 900, 0, gl.RED, gl.UNSIGNED_BYTE, fleckBuf);
+gl.activeTexture(gl.TEXTURE2); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, roomCv);
+gl.activeTexture(gl.TEXTURE6); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 900, 900, 0, gl.RGBA, gl.UNSIGNED_BYTE, paperBuf);
+gl.activeTexture(gl.TEXTURE5); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 900, 900, 0, gl.RG, gl.UNSIGNED_BYTE, starBuf);
+gl.activeTexture(gl.TEXTURE3); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+gl.activeTexture(gl.TEXTURE4); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, 1, 1, 0, gl.RED, gl.FLOAT, new Float32Array([-10]));
+// the smudge as Marius saw it, computed once
+const INCL0 = 72 * Math.PI / 180;
+galaxyGrid(0, INCL0, 2, false);
+gl.activeTexture(gl.TEXTURE1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, NG, NG, 0, gl.RGBA, gl.FLOAT, galBuf);
+gl.activeTexture(gl.TEXTURE0); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, NG, NG, 0, gl.RGBA, gl.FLOAT, galBuf);
+let galMode = 'static';
+gl.uniform1i(U.uGal, 0); gl.uniform1i(U.uGalS, 1); gl.uniform1i(U.uRoom, 2); gl.uniform1i(U.uCat, 3);
+gl.uniform1i(U.uCatD, 4); gl.uniform1i(U.uStar, 5); gl.uniform1i(U.uPaper, 6); gl.uniform1i(U.uLight, 7);
+gl.uniform4f(U.uCatBox, CATBOX[0], CATBOX[1], CATBOX[2], CATBOX[3]);
+gl.viewport(0, 0, 900, 900);
+
+function renderStars(s) {
+  starBuf.fill(0);
+  const z = s.z;
+  if (s.heroW > 0.001) {
+    for (const [x, y, m, oct] of heroStars) {
+      const a = oct > 0 ? sst(Math.pow(2, oct - 1.4), Math.pow(2, oct - 0.4), z) : 1;
+      if (a <= 0) continue;
+      const px = (x - s.cam[0]) * z + 450, py = (y - s.cam[1]) * z + 450;
+      if (px < -4 || py < -4 || px > 904 || py > 904) continue;
+      const tw = 1 + 0.08 * Math.sin(s.t * 2 * Math.PI * 4 / 48 + x);
+      stamp(px, py, m * tw * (1 + 0.12 * Math.log2(z)), a, 0);
+    }
+  }
+  if (s.heroW < 0.999) {
+    const G = s.G;
+    for (const [x, y, m] of deepStars) {
+      const px = s.sa[0] + x * G, py = s.sa[1] + y * G;
+      if (px < -4 || py < -4 || px > 904 || py > 904) continue;
+      stamp(px, py, m, 0.9, 1);
+    }
+    if (stipN > 0 && s.reveal > 0.3) {
+      const a = sst(0.3, 0.9, s.reveal) * sst(90, 260, G);
+      if (a > 0) for (let i = 0; i < stipN; i++) {
+        const px = s.sa[0] + stipX[i] * G, py = s.sa[1] + stipY[i] * G;
+        if (px < -2 || py < -2 || px > 902 || py > 902) continue;
+        stamp(px, py, 0.55 + 0.45 * stipW[i] * sst(150, 400, G), a * (0.5 + 0.5 * stipW[i]), 1);
+      }
+    }
+  }
+  gl.activeTexture(gl.TEXTURE5);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 900, 900, gl.RG, gl.UNSIGNED_BYTE, starBuf);
+}
+
+function renderFrame(tIn) {
+  const s = state(tIn);
+  const needDyn = s.galDyn && ((s.G > 40 && s.heroW < 0.999) || (!s.ret && s.reveal > 0));
+  if (needDyn) {
+    galaxyGrid(s.tau, s.incl, 1, true);
+    gl.activeTexture(gl.TEXTURE0); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, NG, NG, 0, gl.RGBA, gl.FLOAT, galBuf);
+    galMode = 'dyn';
+  } else {
+    stipN = 0;
+    if (galMode !== 'static') {
+      galaxyGrid(0, INCL0, 2, false); stipN = 0;
+      gl.activeTexture(gl.TEXTURE0); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, NG, NG, 0, gl.RGBA, gl.FLOAT, galBuf);
+      galMode = 'static';
+    }
+  }
+  let catOn = 0;
+  if (s.heroW > 0.001) {
+    const x0 = (CATBOX[0] - s.cam[0]) * s.z + 450, y0 = (CATBOX[1] - s.cam[1]) * s.z + 450;
+    const x1 = x0 + CATBOX[2] * s.z, y1 = y0 + CATBOX[3] * s.z;
+    if (x1 > 0 && y1 > 0 && x0 < 900 && y0 < 900) catOn = 1;
+  }
+  if (catOn) updateCat(catPose(s.t));
+  renderStars(s);
+  gl.uniform2f(U.uCam, s.cam[0], s.cam[1]); gl.uniform1f(U.uZ, s.z);
+  gl.uniform2f(U.uAnc, s.A[0], s.A[1]); gl.uniform1f(U.uK, s.K);
+  gl.uniform1f(U.uHeroW, s.heroW); gl.uniform1f(U.uRet, s.ret); gl.uniform1f(U.uReveal, s.reveal);
+  gl.uniform1f(U.uHeroReveal, s.ret ? 0 : s.reveal);
+  gl.uniform1f(U.uEyeR, s.eye); gl.uniform1f(U.uGlow, s.glow); gl.uniform1f(U.uT, s.t); gl.uniform1f(U.uExp, s.exp);
+  gl.uniform1f(U.uCatOn, catOn);
+  gl.uniform2f(U.uSA, s.sa[0], s.sa[1]);
+  gl.uniform1f(U.uSpiral, s.spiral); gl.uniform1f(U.uIncl, s.incl); gl.uniform1f(U.uPat, s.pat);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  return cvs.toDataURL('image/png');
+}
+
+window.renderFrame = renderFrame;
+renderFrame(0);
+window.ready = true;
+})();
+
+
+    // Wrap initAudio to expose variables to window after creation
+    if (typeof initAudio === 'function') {
+      const _originalInitAudio = initAudio;
+      initAudio = async function() {
+        await _originalInitAudio();
+        // Expose parts/loops to window (various naming conventions)
+        // Standard *Part naming
+        if (typeof bassPart !== 'undefined') window.bassPart = bassPart;
+        if (typeof leadPart !== 'undefined') window.leadPart = leadPart;
+        if (typeof drumPart !== 'undefined') window.drumPart = drumPart;
+        if (typeof arpPart !== 'undefined') window.arpPart = arpPart;
+        if (typeof padPart !== 'undefined') window.padPart = padPart;
+        if (typeof kickPart !== 'undefined') window.kickPart = kickPart;
+        if (typeof snarePart !== 'undefined') window.snarePart = snarePart;
+        if (typeof hihatPart !== 'undefined') window.hihatPart = hihatPart;
+        if (typeof chordPart !== 'undefined') window.chordPart = chordPart;
+        if (typeof melodyPart !== 'undefined') window.melodyPart = melodyPart;
+        if (typeof synthPart !== 'undefined') window.synthPart = synthPart;
+        // Standard *Loop naming
+        if (typeof bassLoop !== 'undefined') window.bassLoop = bassLoop;
+        if (typeof drumLoop !== 'undefined') window.drumLoop = drumLoop;
+        if (typeof arpLoop !== 'undefined') window.arpLoop = arpLoop;
+        if (typeof padLoop !== 'undefined') window.padLoop = padLoop;
+        if (typeof mainLoop !== 'undefined') window.mainLoop = mainLoop;
+        // loop* naming convention (e.g., loopKick, loopBass)
+        if (typeof loopKick !== 'undefined') window.loopKick = loopKick;
+        if (typeof loopSnare !== 'undefined') window.loopSnare = loopSnare;
+        if (typeof loopBass !== 'undefined') window.loopBass = loopBass;
+        if (typeof loopPad !== 'undefined') window.loopPad = loopPad;
+        if (typeof loopArp !== 'undefined') window.loopArp = loopArp;
+        if (typeof loopArpLow !== 'undefined') window.loopArpLow = loopArpLow;
+        if (typeof loopArpHigh !== 'undefined') window.loopArpHigh = loopArpHigh;
+        if (typeof loopHihat !== 'undefined') window.loopHihat = loopHihat;
+        if (typeof loopChord !== 'undefined') window.loopChord = loopChord;
+        if (typeof loopMelody !== 'undefined') window.loopMelody = loopMelody;
+        // Expose synths
+        if (typeof bassSynth !== 'undefined') window.bassSynth = bassSynth;
+        if (typeof leadSynth !== 'undefined') window.leadSynth = leadSynth;
+        if (typeof padSynth !== 'undefined') window.padSynth = padSynth;
+        if (typeof arpSynth !== 'undefined') window.arpSynth = arpSynth;
+        if (typeof arpLowSynth !== 'undefined') window.arpLowSynth = arpLowSynth;
+        if (typeof arpHighSynth !== 'undefined') window.arpHighSynth = arpHighSynth;
+        if (typeof kickSynth !== 'undefined') window.kickSynth = kickSynth;
+        if (typeof snareSynth !== 'undefined') window.snareSynth = snareSynth;
+        if (typeof drumSynth !== 'undefined') window.drumSynth = drumSynth;
+        if (typeof hihatSynth !== 'undefined') window.hihatSynth = hihatSynth;
+        // Volume controls and master effects (critical for audio capture)
+        if (typeof vols !== 'undefined') window.vols = vols;
+        if (typeof masterFilter !== 'undefined') window.masterFilter = masterFilter;
+        if (typeof masterReverb !== 'undefined') window.masterReverb = masterReverb;
+        if (typeof masterComp !== 'undefined') window.masterComp = masterComp;
+        if (typeof masterDelay !== 'undefined') window.masterDelay = masterDelay;
+      };
+    }
+  
+</script>
+
+    <script id="html-import-audio-capture">
+      // Store duration for offline render
+      window.audioDuration = 48;
+
+      // Create initToneJsEngine wrapper for offline audio capture
+      // This initializes audio and starts all parts for offline rendering
+      // Accepts optional offlineTransport for Tone.Offline compatibility
+      window.initToneJsEngine = async function(offlineTransport) {
+        // Initialize audio — creates instruments, parts, and schedules song structure
+        // Inside Tone.Offline, Tone.Transport resolves to the offline transport,
+        // so setupSongStructure() events are correctly placed on the offline transport
+        if (typeof initAudio === 'function') {
+          await initAudio();
+        }
+
+        // Stop all parts that may have been started in initAudio
+        const partVars = ['bassPart', 'leadPart', 'drumPart', 'arpPart', 'padPart', 'kickPart', 'snarePart', 'hihatPart', 'chordPart', 'melodyPart', 'synthPart'];
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+
+        // Now start all parts at a consistent offset
+        const startOffset = 0.05; // 50ms offset for safety
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+
+        // Also start any loops (both *Loop and loop* naming conventions)
+        const loopVars = [
+          'bassLoop', 'drumLoop', 'arpLoop', 'padLoop', 'mainLoop',
+          'loopKick', 'loopSnare', 'loopBass', 'loopPad', 'loopArp',
+          'loopArpLow', 'loopArpHigh', 'loopHihat', 'loopChord', 'loopMelody'
+        ];
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+      };
+    </script>
+    <script id="auto-start-script">
+      window.addEventListener('load', async () => {
+        await new Promise(r => setTimeout(r, 500));
+        const startBtn = document.getElementById('startBtn') ||
+                        document.querySelector('.btn-start') ||
+                        document.querySelector('.btn-engage') ||
+                        document.querySelector('.cyber-btn') ||
+                        document.querySelector('button[onclick]') ||
+                        document.querySelector('button');
+        if (startBtn) {
+          console.log('🎵 Auto-starting audio...');
+          startBtn.click();
+          document.body.classList.add('auto-started');
+
+          // Wait for audio to actually start before signaling ready
+          // The click handler is async, so we need to wait for isPlaying to become true
+          await new Promise(resolve => {
+            const checkPlaying = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                resolve();
+              } else {
+                setTimeout(checkPlaying, 50);
+              }
+            };
+            // Start checking, but also set a max timeout of 3 seconds
+            const timeout = setTimeout(() => resolve(), 3000);
+            const check = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                clearTimeout(timeout);
+                resolve();
+              } else {
+                setTimeout(check, 50);
+              }
+            };
+            check();
+          });
+        }
+        
+      });
+      // DURATION: 48
+    </script>
+  
+
+        <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+        <div id="audio-controls"><button id="audio-toggle">▶ Play</button></div>
+<script id="clawed-strudel-bootstrap" type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 80\\n// DURATION: 48\\n// E Dorian. 16 bars of 3 s. A lute in a lamplit room (bars 1-4), bells as the smudge resolves (5-9),\\n// the climax on the bar-10 downbeat (27 s) when the engraver's lines turn into spiral arms,\\n// the lute again as we come out through the candle (14-16). Silent by 47.4 s.\\nconst win = (t, len, p) => p.compress(t / 16, (t + len) / 16).slow(16)\\nconst lute = (p, g) => stack(\\n  p.s(\\\"triangle\\\").attack(0.004).decay(0.32).sustain(0).release(0.22).lpf(2600).gain(g),\\n  p.add(note(12)).s(\\\"sine\\\").attack(0.002).decay(0.09).sustain(0).release(0.08).gain(g * 0.22)\\n).room(0.22).roomsize(1.6)\\nconst bell = (p, d, g) => stack(\\n  p.s(\\\"sine\\\").attack(0.006).decay(d).sustain(0).release(0.5).fm(1.4).fmh(3.01).gain(g),\\n  p.add(note(12)).s(\\\"sine\\\").attack(0.004).decay(d * 0.4).sustain(0).release(0.2).gain(g * 0.18)\\n).lpf(5200).delay(0.22).delaytime(0.375).delayfeedback(0.32).room(0.34).roomsize(3.2)\\nconst pad = (p, f, g) => stack(p, p.add(note(0.09)), p.add(note(-0.09))).s(\\\"sawtooth\\\").lpf(f).lpq(0.6)\\n  .attack(0.9).decay(0.5).sustain(0.85).release(1.2).gain(g).room(0.3).roomsize(2.8)\\nconst low = (p, f, g) => stack(p.s(\\\"triangle\\\").lpf(f), p.s(\\\"sine\\\").gain(0.45)).attack(0.06).decay(0.6).sustain(0.6).release(0.9).gain(g)\\n$: stack(\\n  win(0, 1, lute(note(\\\"e3 b3 e4 g4 b4 g4 e4 b3\\\"), 0.2)),\\n  win(1, 1, lute(note(\\\"d3 a3 d4 f#4 a4 f#4 d4 a3\\\"), 0.2)),\\n  win(2, 1, lute(note(\\\"e3 b3 e4 g4 b4 g4 e4 b3\\\"), 0.2)),\\n  win(3, 1, lute(note(\\\"a2 e3 a3 c#4 e4 c#4 a3 e3\\\"), 0.21)),\\n  win(4, 1, lute(note(\\\"e3 b3 e4 g4 ~ ~ ~ ~\\\"), 0.18)),\\n  win(13, 1, lute(note(\\\"a2 e3 a3 c#4 e4 c#4 a3 e3\\\"), 0.17)),\\n  win(14, 1, lute(note(\\\"d3 a3 d4 f#4 a4 f#4 d4 a3\\\"), 0.19)),\\n  win(15, 0.5, lute(note(\\\"e3 b3 e4 g4\\\"), 0.19))\\n)\\n$: stack(\\n  win(4, 1, bell(note(\\\"~ ~ b5 ~ ~ ~ e6 ~\\\"), 1.6, 0.075)),\\n  win(5, 1, bell(note(\\\"e5 ~ b5 ~ f#5 ~ g5 ~\\\"), 1.4, 0.08)),\\n  win(6, 1, bell(note(\\\"e5 g5 b5 ~ d6 ~ b5 ~\\\"), 1.3, 0.085)),\\n  win(7, 1, bell(note(\\\"e5 g5 b5 d6 f#6 d6 b5 g5\\\"), 1.1, 0.085)),\\n  win(8, 1, bell(note(\\\"e5 f#5 g5 a5 b5 c#6 d6 e6 f#6 g6 a6 b6 ~ ~ ~ ~\\\"), 0.7, 0.07)),\\n  win(9, 0.25, bell(note(\\\"[e5,b5,e6,g6]\\\"), 2.4, 0.075)),\\n  win(9.5, 0.5, bell(note(\\\"b5 ~ g5 ~\\\"), 1.6, 0.08)),\\n  win(10, 1, bell(note(\\\"f#5 ~ e5 ~ d5 ~ b4 ~\\\"), 1.6, 0.08)),\\n  win(11, 1, bell(note(\\\"e5 ~ ~ ~ b4 ~ ~ ~\\\"), 1.8, 0.075)),\\n  win(12, 1, bell(note(\\\"b5 ~ ~ g5 ~ ~ e5 ~\\\"), 1.6, 0.065)),\\n  win(15.333, 0.1, bell(note(\\\"e5\\\"), 0.9, 0.06))\\n)\\n$: stack(\\n  win(0, 4, pad(note(\\\"[e3,b3,g4]\\\"), 640, 0.05)),\\n  win(4, 2, pad(note(\\\"[e3,b3,f#4,g4]\\\"), 900, 0.052)),\\n  win(6, 2, pad(note(\\\"[e3,b3,f#4,g4]\\\"), 1300, 0.054)),\\n  win(8, 1, pad(note(\\\"[a3,c#4,e4,b4]\\\"), 1800, 0.056)),\\n  win(9, 2, pad(note(\\\"[e3,b3,f#4,g4,d5]\\\"), 2400, 0.06).attack(0.06)),\\n  win(11, 1, pad(note(\\\"[d3,a3,f#4]\\\"), 1700, 0.056)),\\n  win(12, 1, pad(note(\\\"[e3,b3,g4]\\\"), 1200, 0.054)),\\n  win(13, 1, pad(note(\\\"[a3,c#4,e4]\\\"), 950, 0.05)),\\n  win(14, 1, pad(note(\\\"[d3,a3,f#4]\\\"), 820, 0.05)),\\n  win(15, 0.55, pad(note(\\\"[e3,b3,g4]\\\"), 700, 0.05).release(0.6))\\n)\\n$: stack(\\n  win(0, 4, low(note(\\\"e2\\\"), 300, 0.09)),\\n  win(4, 4, low(note(\\\"e2\\\"), 340, 0.1)),\\n  win(8, 1, low(note(\\\"a1\\\"), 380, 0.11)),\\n  win(9, 2, low(note(\\\"[e1,e2]\\\"), 420, 0.13).attack(0.01)),\\n  win(11, 1, low(note(\\\"d2\\\"), 360, 0.1)),\\n  win(12, 1, low(note(\\\"e2\\\"), 330, 0.095)),\\n  win(13, 1, low(note(\\\"a1\\\"), 300, 0.09)),\\n  win(14, 1, low(note(\\\"d2\\\"), 300, 0.09)),\\n  win(15, 0.5, low(note(\\\"e2\\\"), 280, 0.085).release(0.5))\\n)\\n\",\"bpm\":80,\"durationSec\":48,\"renderDurationSec\":48,\"cps\":0.3333333333333333,\"cycles\":16,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+</body>
+</html>
