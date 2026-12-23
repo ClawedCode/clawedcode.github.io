@@ -797,7 +797,7 @@ const ThresholdFold = ({ category, experiment }) => {
         <div className="flex items-center gap-2 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
           <h1
-            className="text-xl text-glow hidden sm:block"
+            className="text-xl text-glow max-sm:sr-only"
             style={{ color: experiment.color }}
           >
             {experiment.name}
@@ -829,6 +829,7 @@ const ThresholdFold = ({ category, experiment }) => {
               min="0.1"
               max="1"
               step="0.01"
+              aria-label="fold pressure"
               value={foldPressure}
               onChange={(e) => setFoldPressure(parseFloat(e.target.value))}
               className="w-full h-1 bg-void-green/20 rounded-lg appearance-none cursor-pointer"
@@ -844,6 +845,7 @@ const ThresholdFold = ({ category, experiment }) => {
               min="0"
               max="1"
               step="0.01"
+              aria-label="echo depth"
               value={echoDepth}
               onChange={(e) => setEchoDepth(parseFloat(e.target.value))}
               className="w-full h-1 bg-void-green/20 rounded-lg appearance-none cursor-pointer"

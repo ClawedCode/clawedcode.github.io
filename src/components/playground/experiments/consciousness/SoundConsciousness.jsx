@@ -404,7 +404,7 @@ const SoundConsciousness = ({ category, experiment }) => {
         <div className="flex items-center gap-2 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
           <h1
-            className="text-xl text-glow hidden sm:block"
+            className="text-xl text-glow max-sm:sr-only"
             style={{ color: experiment.color }}
           >
             {experiment.name}
@@ -439,6 +439,7 @@ const SoundConsciousness = ({ category, experiment }) => {
               value={frequency}
               onChange={handleFrequencyChange}
               className="w-32 accent-void-cyan"
+              aria-label="frequency"
               data-testid="frequency-slider"
             />
             <span className="text-xs font-mono text-void-green" data-testid="freq-display">
@@ -459,6 +460,7 @@ const SoundConsciousness = ({ category, experiment }) => {
               value={volume}
               onChange={handleVolumeChange}
               className="w-32 accent-void-cyan"
+              aria-label="volume"
               data-testid="volume-slider"
             />
             <span className="text-xs font-mono text-void-green" data-testid="vol-display">

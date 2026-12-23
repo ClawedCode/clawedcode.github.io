@@ -677,6 +677,7 @@ const AsciiGenerator = () => {
               max={100}
               className="w-full bg-void-dark/50 border border-void-green/30 rounded p-2 text-void-green focus:border-void-green focus:outline-none disabled:opacity-50"
               disabled={!useBox}
+              aria-label="Box width"
               data-testid="box-width-input"
             />
           </div>

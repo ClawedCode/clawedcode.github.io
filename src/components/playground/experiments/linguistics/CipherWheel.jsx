@@ -363,7 +363,7 @@ const CipherWheel = ({ category, experiment }) => {
         <div className="flex items-center gap-2 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
           <h1
-            className="text-base sm:text-xl text-glow hidden sm:block"
+            className="text-base sm:text-xl text-glow max-sm:sr-only"
             style={{ color: experiment.color }}
           >
             {experiment.name}
@@ -393,6 +393,7 @@ const CipherWheel = ({ category, experiment }) => {
               onKeyDown={handleInputKeyDown}
               placeholder="type plaintext or cipher text..."
               className="min-h-[60px] sm:min-h-[80px] bg-void-dark/70 border border-void-green/30 px-2 sm:px-3 py-2 text-sm sm:text-xs text-void-green/80 focus:border-void-green/60 focus:outline-none resize-none"
+              aria-label="input glyphs"
               data-testid="cipher-input"
             />
             <div className="flex gap-2 items-center">
@@ -414,6 +415,7 @@ const CipherWheel = ({ category, experiment }) => {
               value={outputValue}
               readOnly
               className="min-h-[60px] sm:min-h-[80px] bg-void-dark/40 border border-void-green/30 px-2 sm:px-3 py-2 text-sm sm:text-xs text-void-cyan/80 focus:outline-none resize-none"
+              aria-label="output stream"
               data-testid="cipher-output"
             />
             <div className="text-void-green/40 text-[10px] sm:text-[11px] flex items-center justify-between">

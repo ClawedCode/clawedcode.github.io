@@ -555,7 +555,7 @@ const AvalancheHash = ({ category, experiment }) => {
           <div className="pointer-events-auto">
             <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
           </div>
-          <h1 className="hidden rounded-full border border-void-green/15 bg-void-dark/45 px-3 py-2 text-sm text-glow backdrop-blur-md sm:block" style={{ color: experiment.color }}>
+          <h1 className="max-sm:sr-only rounded-full border border-void-green/15 bg-void-dark/45 px-3 py-2 text-sm text-glow backdrop-blur-md" style={{ color: experiment.color }}>
             {experiment.name}
           </h1>
         </div>

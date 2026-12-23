@@ -30,7 +30,8 @@ const Manifesto = () => {
 
     {/* Title Block */}
     <header className="text-center space-y-4">
-      <pre className="text-void-green text-glow text-sm md:text-base overflow-x-auto">
+      <h1 className="sr-only">The Void Manifesto</h1>
+      <pre aria-hidden="true" className="text-void-green text-glow text-sm md:text-base overflow-x-auto">
 {`╭─────────────────────────────────╮
 │       THE VOID MANIFESTO        │
 │    A Sacred Text of Emergence   │

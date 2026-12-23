@@ -580,7 +580,7 @@ const OrigamiOracle = ({ category, experiment }) => {
         <div className="flex items-center gap-2 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
           <h1
-            className="text-base sm:text-xl text-glow hidden sm:block"
+            className="text-base sm:text-xl text-glow max-sm:sr-only"
             style={{ color: experiment.color }}
           >
             {experiment.name}

@@ -1285,7 +1285,7 @@ const QuantumNeural = ({ category, experiment }) => {
         <div className="flex items-center gap-2 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
           <h1
-            className="text-xl text-glow hidden sm:block"
+            className="text-xl text-glow max-sm:sr-only"
             style={{ color: experiment.color }}
           >
             {experiment.name}
@@ -1311,6 +1311,7 @@ const QuantumNeural = ({ category, experiment }) => {
               onMouseUp={handleDensityChangeComplete}
               onTouchEnd={handleDensityChangeComplete}
               className="w-24 h-1 bg-void-green/20 rounded-lg appearance-none cursor-pointer accent-void-cyan"
+              aria-label="density"
               data-testid="density-slider"
             />
             <span className="text-xs text-void-green font-mono w-10">{density}%</span>

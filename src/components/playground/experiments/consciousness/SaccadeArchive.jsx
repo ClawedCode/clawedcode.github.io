@@ -316,7 +316,7 @@ const SaccadeArchive = ({ category, experiment }) => {
       <header className="relative z-50 flex items-center justify-between gap-3 border-b border-void-green/20 bg-void-dark/80 p-2 backdrop-blur-sm sm:p-4">
         <div className="flex items-center gap-2 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
-          <h1 className="hidden text-xl text-glow sm:block" style={{ color: experiment.color }}>
+          <h1 className="max-sm:sr-only text-xl text-glow" style={{ color: experiment.color }}>
             {experiment.name}
           </h1>
         </div>

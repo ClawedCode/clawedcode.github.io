@@ -562,7 +562,7 @@ const BlackoutLitany = ({ category, experiment }) => {
         <div className="flex items-center gap-3 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
           <h1
-            className="hidden text-xl text-glow sm:block"
+            className="max-sm:sr-only text-xl text-glow"
             style={{ color: experiment.color }}
           >
             {experiment.name}

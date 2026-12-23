@@ -444,7 +444,7 @@ const MetronomeChorus = ({ category, experiment }) => {
         <div className="flex items-center gap-2 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
           <h1
-            className="text-xl text-glow hidden sm:block"
+            className="text-xl text-glow max-sm:sr-only"
             style={{ color: experiment.color }}
           >
             {experiment.name}
@@ -476,6 +476,7 @@ const MetronomeChorus = ({ category, experiment }) => {
               min="8"
               max="48"
               step="2"
+              aria-label="metronomes"
               value={metronomeCount}
               onChange={(e) => setMetronomeCount(parseInt(e.target.value))}
               className="w-full h-1 bg-void-green/20 rounded-lg appearance-none cursor-pointer"
@@ -491,6 +492,7 @@ const MetronomeChorus = ({ category, experiment }) => {
               min="0"
               max="1"
               step="0.01"
+              aria-label="coupling"
               value={coupling}
               onChange={(e) => setCoupling(parseFloat(e.target.value))}
               className="w-full h-1 bg-void-green/20 rounded-lg appearance-none cursor-pointer"
@@ -506,6 +508,7 @@ const MetronomeChorus = ({ category, experiment }) => {
               min="70"
               max="200"
               step="5"
+              aria-label="tempo in bpm"
               value={tempo}
               onChange={(e) => setTempo(parseInt(e.target.value))}
               className="w-full h-1 bg-void-green/20 rounded-lg appearance-none cursor-pointer"
@@ -521,6 +524,7 @@ const MetronomeChorus = ({ category, experiment }) => {
               min="0"
               max="1"
               step="0.01"
+              aria-label="platform flex"
               value={flexibility}
               onChange={(e) => setFlexibility(parseFloat(e.target.value))}
               className="w-full h-1 bg-void-green/20 rounded-lg appearance-none cursor-pointer"

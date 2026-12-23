@@ -731,7 +731,7 @@ const CombinatorCalculus = ({ category, experiment }) => {
       <header className="relative z-50 flex items-center justify-between gap-3 p-2 sm:p-4 border-b border-void-cyan/20 bg-void-dark/78 shadow-[inset_0_-1px_0_rgba(143,247,255,0.12),0_16px_42px_rgba(0,0,0,0.36)] backdrop-blur-md before:pointer-events-none before:absolute before:inset-0 before:bg-[linear-gradient(112deg,rgba(255,255,255,0.08),transparent_31%,rgba(255,153,229,0.04)_76%,transparent)]">
         <div className="flex items-center gap-2 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
-          <h1 className="text-xl text-glow hidden sm:block" style={{ color: experiment.color }}>
+          <h1 className="text-xl text-glow max-sm:sr-only" style={{ color: experiment.color }}>
             {experiment.name}
           </h1>
         </div>

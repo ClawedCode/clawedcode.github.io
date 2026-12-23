@@ -665,7 +665,7 @@ const CausalCone = ({ category, experiment }) => {
         <div className="flex items-center gap-2 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
           <h1
-            className="hidden text-xl text-glow sm:block"
+            className="max-sm:sr-only text-xl text-glow"
             style={{ color: experiment.color }}
           >
             {experiment.name}
@@ -697,6 +697,7 @@ const CausalCone = ({ category, experiment }) => {
             value={nowRef.current}
             onChange={handleNowChange}
             className="h-3 w-full max-w-lg cursor-pointer accent-void-cyan"
+            aria-label="now"
             data-testid="causal-now-slider"
           />
           <span className="w-12 text-void-green">{stats.now}</span>

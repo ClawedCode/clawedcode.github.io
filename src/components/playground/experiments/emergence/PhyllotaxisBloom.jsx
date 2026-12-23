@@ -278,7 +278,7 @@ const PhyllotaxisBloom = ({ category, experiment }) => {
         <div className="flex items-center gap-2 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
           <h1
-            className="text-xl text-glow hidden sm:block"
+            className="text-xl text-glow max-sm:sr-only"
             style={{ color: experiment.color }}
           >
             {experiment.name}
@@ -298,6 +298,7 @@ const PhyllotaxisBloom = ({ category, experiment }) => {
               value={angleDeg}
               onChange={handleAngleSlider}
               className="w-40 sm:w-56 accent-void-cyan cursor-pointer"
+              aria-label="divergence angle in degrees"
               data-testid="angle-slider"
             />
             <span className="text-void-cyan/80 text-xs font-mono w-16">{angleDeg.toFixed(3)}°</span>

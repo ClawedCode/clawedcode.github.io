@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { useParams, Navigate } from 'react-router-dom'
 import { getCategory, getExperiment } from '../../data/experiments'
+import { useDocumentTitle } from '../../hooks/useDocumentTitle'
 
 // Every experiment component is code-split by file. Its route slug is the
 // file name in kebab case (SplatRecall.jsx -> splat-recall), so a new
@@ -35,6 +36,8 @@ const PlaygroundExperiment = () => {
   const category = getCategory(categorySlug)
   const experiment = getExperiment(categorySlug, experimentSlug)
   const ExperimentComponent = experiment && EXPERIMENT_COMPONENTS[experimentSlug]
+
+  useDocumentTitle(experiment?.name)
 
   if (!category || !ExperimentComponent) {
     return <Navigate to="/playground" replace />

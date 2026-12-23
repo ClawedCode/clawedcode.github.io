@@ -633,7 +633,7 @@ const SonicEmergence = ({ category, experiment }) => {
         <div className="flex items-center gap-3 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
           <h1
-            className="hidden text-xl text-glow sm:block"
+            className="max-sm:sr-only text-xl text-glow"
             style={{ color: experiment.color }}
           >
             {experiment.name}
@@ -669,6 +669,7 @@ const SonicEmergence = ({ category, experiment }) => {
               min="20"
               max="2000"
               step="10"
+              aria-label="frequency"
               value={frequency}
               onChange={(e) => setFrequency(parseFloat(e.target.value))}
               className="slider h-3 w-full cursor-pointer appearance-none rounded-full"
@@ -685,6 +686,7 @@ const SonicEmergence = ({ category, experiment }) => {
               min="50"
               max="500"
               step="10"
+              aria-label="particle density"
               value={particleDensity}
               onChange={(e) => setParticleDensity(parseInt(e.target.value))}
               className="slider h-3 w-full cursor-pointer appearance-none rounded-full"
@@ -701,6 +703,7 @@ const SonicEmergence = ({ category, experiment }) => {
               min="1"
               max="10"
               step="1"
+              aria-label="response speed"
               value={responseSpeed}
               onChange={(e) => setResponseSpeed(parseInt(e.target.value))}
               className="slider h-3 w-full cursor-pointer appearance-none rounded-full"

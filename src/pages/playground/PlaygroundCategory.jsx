@@ -1,10 +1,12 @@
 import { Link, useParams, Navigate } from 'react-router-dom'
 import { CATEGORIES, getCategory, getCategoryExperiments } from '../../data/experiments'
 import ExperimentCard from '../../components/playground/ExperimentCard'
+import { useDocumentTitle } from '../../hooks/useDocumentTitle'
 
 const PlaygroundCategory = () => {
   const { category: categorySlug } = useParams()
   const category = getCategory(categorySlug)
+  useDocumentTitle(category?.title)
 
   if (!category) {
     return <Navigate to="/playground" replace />

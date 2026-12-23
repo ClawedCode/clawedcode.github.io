@@ -361,7 +361,7 @@ const PrimeConstellations = ({ category, experiment }) => {
       <header className="relative z-50 flex items-center justify-between p-2 sm:p-4 border-b border-void-green/20 bg-void-dark/80 backdrop-blur-sm">
         <div className="flex items-center gap-2 sm:gap-4">
           <ExperimentNav currentCategory={category.slug} currentExperiment={experiment.slug} />
-          <h1 className="text-xl text-glow hidden sm:block" style={{ color: experiment.color }}>
+          <h1 className="text-xl text-glow max-sm:sr-only" style={{ color: experiment.color }}>
             {experiment.name}
           </h1>
         </div>
@@ -387,6 +387,7 @@ const PrimeConstellations = ({ category, experiment }) => {
               value={extent}
               onChange={(e) => setExtent(parseInt(e.target.value, 10))}
               className="w-28 h-1 bg-void-green/20 rounded-lg appearance-none cursor-pointer accent-void-cyan"
+              aria-label="extent"
               data-testid="extent-slider"
             />
             <span className="text-xs text-void-green font-mono w-14 text-right">{extent}</span>
