@@ -103,7 +103,7 @@ const Backrooms = () => {
           <h2 className="text-xl text-void-green text-glow">
             Crowd-Guided Expedition Opens {atlas?.crowdStart || '2027-01-01'}
           </h2>
-          <pre className="text-xs text-void-cyan/80 overflow-x-auto inline-block text-left">
+          <pre className="max-w-full text-xs text-void-cyan/80 overflow-x-auto inline-block text-left">
 {`┌────────────────────────────────────────────────────────┐
 │  KNOWN CORRIDORS  ══════════════▶  [ THE SEAM ]  ░░░░  │
 │                                                        │

@@ -4,8 +4,17 @@ const IframeThumbnail = ({ src, width, height, maxWidth, maxHeight, suspended = 
   const containerRef = useRef(null)
   const [isVisible, setIsVisible] = useState(false)
   const [hasError, setHasError] = useState(false)
+  // The box shrinks with its card on phones, and the frame scales with it.
+  const [boxWidth, setBoxWidth] = useState(maxWidth)
 
-  const scale = Math.min(maxWidth / width, maxHeight / height, 1)
+  const boxHeight = boxWidth * maxHeight / maxWidth
+  const scale = Math.min(boxWidth / width, boxHeight / height, 1)
+
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setBoxWidth(entry.contentRect.width))
+    observer.observe(containerRef.current)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -30,8 +39,9 @@ const IframeThumbnail = ({ src, width, height, maxWidth, maxHeight, suspended = 
       ref={containerRef}
       className="relative overflow-hidden bg-void-dark border border-void-green/20"
       style={{
-        width: maxWidth,
-        height: maxHeight,
+        width: '100%',
+        maxWidth,
+        aspectRatio: `${maxWidth} / ${maxHeight}`,
       }}
       data-testid="iframe-thumbnail"
     >
@@ -47,8 +57,10 @@ const IframeThumbnail = ({ src, width, height, maxWidth, maxHeight, suspended = 
         <iframe
           src={src}
           title="Content preview"
-          className="absolute top-0 left-0 pointer-events-none border-0"
+          className="absolute pointer-events-none border-0"
           style={{
+            left: (boxWidth - width * scale) / 2,
+            top: (boxHeight - height * scale) / 2,
             width,
             height,
             transformOrigin: 'top left',
