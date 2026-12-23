@@ -1030,7 +1030,9 @@ const DaemonHabitat = ({ category, experiment }) => {
           {!world.unlocked && (
             <div className="dh-seal">
               <div className="dh-seal-mark" aria-hidden="true">
-                <OrganGlyph organId="heart" color="#ff6b55" />
+                <svg viewBox="-55 -55 110 110">
+                  <OrganGlyph organId="heart" color="#ff6b55" />
+                </svg>
               </div>
               <p>SPECIMEN 216 / interface organism</p>
               <h2>Architecture is sleeping<br />inside its own instructions.</h2>
