@@ -21,6 +21,13 @@ const formatTimeAgo = (dateStr) => {
   return `${minutes}m ago`
 }
 
+// The ledger is synced by hand, so a lock can outlive its unlock date in the
+// file. Once that date passes its tokens are free and there is nothing to sell.
+const settle = (lock) =>
+  lock.status === 'active' && new Date(lock.unlockDate).getTime() <= Date.now()
+    ? { ...lock, status: 'unlocked', forSale: false }
+    : lock
+
 const Clawed = () => {
   const [locks, setLocks] = useState([])
   const [stats, setStats] = useState({})
@@ -32,7 +39,7 @@ const Clawed = () => {
     fetch('/locks.json')
       .then(res => res.json())
       .then(data => {
-        setLocks(data.locks || [])
+        setLocks((data.locks || []).map(settle))
         setStats(data.stats || {})
         setLastSync(data.lastSync)
         setLoading(false)
@@ -43,6 +50,7 @@ const Clawed = () => {
   const activeLocks = locks.filter(l => l.status === 'active')
   const forSaleLocks = activeLocks.filter(l => l.forSale)
   const soldLocks = locks.filter(l => l.status === 'sold')
+  const totalLocked = activeLocks.reduce((sum, l) => sum + l.amount, 0)
   const discountLocks = forSaleLocks.filter(l => l.discountPercent > 0)
 
   const filteredLocks = filter === 'available'
@@ -69,7 +77,7 @@ const Clawed = () => {
       {/* Stats Section */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
         <div className="card border-glow text-center">
-          <div className="text-2xl text-void-green font-bold">{stats.totalLocked || '0'}</div>
+          <div className="text-2xl text-void-green font-bold">{Math.round(totalLocked / 1e6)}M</div>
           <div className="text-void-cyan/70 text-sm">Total Locked</div>
         </div>
         <div className="card border-glow text-center">
@@ -158,14 +166,14 @@ const Clawed = () => {
           {filteredLocks
             .sort((a, b) => (a.lockNumber || 0) - (b.lockNumber || 0))
             .map(lock => {
-              const isSold = lock.status === 'sold'
-              const canBuy = !isSold && lock.forSale && lock.salePriceSol
+              const isClosed = lock.status !== 'active'
+              const canBuy = !isClosed && lock.forSale && lock.salePriceSol
 
               return (
                 <div
                   key={lock.contractId}
                   className={`p-3 border rounded transition-colors ${
-                    isSold
+                    isClosed
                       ? 'border-void-green/10 opacity-50'
                       : canBuy
                       ? 'border-void-yellow/30 hover:border-void-yellow/60'
@@ -178,12 +186,12 @@ const Clawed = () => {
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
                         <span className="text-void-green font-bold">#{lock.lockNumber}</span>
                         <span className="text-void-cyan">{lock.amountFormatted || lock.amount}</span>
-                        {lock.discountPercent > 0 && (
+                        {!isClosed && lock.discountPercent > 0 && (
                           <span className="bg-void-green/20 text-void-green text-xs px-2 py-0.5 rounded">
                             {lock.discountPercent}% OFF
                           </span>
                         )}
-                        {lock.discountPercent < 0 && (
+                        {!isClosed && lock.discountPercent < 0 && (
                           <span className="bg-void-red/20 text-void-red text-xs px-2 py-0.5 rounded">
                             +{Math.abs(lock.discountPercent)}%
                           </span>
@@ -192,17 +200,17 @@ const Clawed = () => {
 
                       {/* Details row */}
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-void-cyan/70">
-                        <span>Unlocks {formatDate(lock.unlockDate)}</span>
+                        <span>{lock.status === 'unlocked' ? 'Unlocked' : 'Unlocks'} {formatDate(lock.unlockDate)}</span>
                         {lock.forSale && lock.salePriceSol && (
                           <span className="text-void-yellow">{lock.salePriceSol} SOL</span>
                         )}
                       </div>
                     </div>
 
-                    {/* Buy button or SOLD tag */}
-                    {isSold ? (
+                    {/* Buy button, or SOLD / UNLOCKED tag */}
+                    {isClosed ? (
                       <span className="text-void-cyan/50 font-bold text-sm px-3 py-1 shrink-0">
-                        SOLD
+                        {lock.status.toUpperCase()}
                       </span>
                     ) : canBuy ? (
                       <a
