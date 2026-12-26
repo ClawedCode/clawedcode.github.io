@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=900, initial-scale=1">
+<title>The building fell first</title>
+<style>
+html,body{width:900px;height:900px;margin:0;overflow:hidden;background:#718480}
+canvas{display:block}
+</style>
+
+    <style id="render-900x900-expand">
+      .max-w-xs, .max-w-sm, .max-w-md, .max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, .max-w-4xl, .max-w-5xl,
+      .cyber-panel, .glass-panel, .interactive-layer, [class*="panel"] {
+        max-width: none !important;
+        width: 100% !important;
+      }
+      html, body {
+        width: 900px;
+        height: 900px;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+    </style>
+  
+</head>
+<body>
+<canvas id="film" width="900" height="900" tabindex="0" title="Play or pause the film" aria-label="A black cat watches an upside-down courtyard fall from the edge of a rain gutter."></canvas>
+<script>
+(() => {
+'use strict';
+// DURATION: 30
+const W = 900, H = 900, DURATION = 30, TAU = Math.PI * 2;
+const frame = document.getElementById('film');
+const c = frame.getContext('2d', {alpha:false});
+const clamp = x => Math.min(1, Math.max(0, x));
+const mix = (a,b,t) => a + (b-a)*t;
+const fade = (a,b,t) => { const x=clamp((t-a)/(b-a)); return x*x*(3-2*x); };
+const fract = x => x-Math.floor(x);
+const rng = seed => () => {
+  seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+  return (seed >>> 0)/4294967296;
+};
+const random = rng(0xb86c501b);
+function layer(w=W,h=H,read=false) {
+  const canvas=document.createElement('canvas');
+  canvas.width=w; canvas.height=h;
+  return [canvas,canvas.getContext('2d',{willReadFrequently:read})];
+}
+function linear(g,x,y,a,b,stops) {
+  const q = g.createLinearGradient(x,y,a,b);
+  stops.forEach(([f,col]) => q.addColorStop(f,col));
+  return q;
+}
+function radial(g,x,y,r,stops) {
+  const q=g.createRadialGradient(x,y,0,x,y,r);
+  stops.forEach(([f,col])=>q.addColorStop(f,col));
+  return q;
+}
+function shape(g,commands,fill,stroke=null,width=1) {
+  const p=new Path2D(commands);
+  if(fill){g.fillStyle=fill;g.fill(p);}
+  if(stroke){g.strokeStyle=stroke;g.lineWidth=width;g.stroke(p);}
+  return p;
+}
+function line(g,x,y,a,b,color,width=1) {
+  g.beginPath();g.moveTo(x,y);g.lineTo(a,b);g.strokeStyle=color;g.lineWidth=width;g.stroke();
+}
+function oval(g,x,y,rx,ry,color,angle=0) {
+  g.beginPath();g.ellipse(x,y,rx,ry,angle,0,TAU);g.fillStyle=color;g.fill();
+}
+function rect(g,x,y,w,h,fill){g.fillStyle=fill;g.fillRect(x,y,w,h);}
+function align(g,x,y,s){g.translate(x,y);g.scale(s,s);}
+
+// Background plate. Imperfect rows and thin washes are painted once into the
+// same plate that the water optics read. Windows are the visual anchor.
+const [city, p] = layer(W,H,true);
+rect(p,0,0,W,H,linear(p,0,0,680,900,[
+  [0,'#ddd7ba'],[.32,'#bac4b0'],[.68,'#819895'],[1,'#597472']
+]));
+for(let j=0;j<130;j++){
+  const x=random()*970-40,y=random()*280;
+  oval(p,x,y,25+random()*190,6+random()*30,
+    j%3?'rgba(253,218,175,.035)':'rgba(111,143,148,.08)',-.15);
+}
+shape(p,'M0 254 L87 219 L129 221 L172 195 L204 197 L234 155 L253 153 L272 173 L307 165 L349 204 L385 193 L429 225 L473 200 L527 215 L576 177 L642 195 L724 134 L768 176 L823 166 L900 210 V530 H0Z','#7f9390');
+shape(p,'M0 279 L104 244 L104 223 H126 V242 L149 234 L157 201 L185 197 L185 236 L235 229 L275 268 L278 290 L324 273 L362 194 L454 211 L503 282 L546 271 L589 213 L641 214 L690 252 L726 237 L759 188 L814 201 L900 252 V600 H0Z','#637f80');
+shape(p,'M308 327 L370 232 L765 156 L900 251 L900 335Z','#3d585c');
+shape(p,'M304 324 L369 247 L766 170 L900 258 L900 284 L765 204 L364 277 L324 330Z',
+  linear(p,0,203,0,326,[[0,'#6c7770'],[.41,'#546765'],[1,'#354e53']]));
+shape(p,'M326 328 L761 240 L900 296 L900 829 L761 788 L326 908Z',
+  linear(p,350,290,705,850,[[0,'#a8a58d'],[.48,'#879488'],[.76,'#657f79'],[1,'#526d68']]));
+shape(p,'M761 240 L900 296 L900 829 L761 788Z',
+  linear(p,761,280,900,770,[[0,'#677f7d'],[1,'#3e5e64']]));
+shape(p,'M322 330 L761 228 L900 286 L900 312 L761 253 L324 349Z','#4e6260');
+line(p,323,330,761,228,'#bac0a7',3);
+line(p,763,230,907,290,'#a0ae9c',2);
+const front=new Path2D('M326 346 L761 253 V788 L326 908Z');
+p.save();p.clip(front);
+for(let j=0;j<1700;j++) {
+  const x=322+random()*448,y=248+random()*655,len=random()*54+2;
+  rect(p,x,y,len,random()*3+.4,j%4?'rgba(226,214,173,.045)':'rgba(24,56,58,.07)');
+}
+for(let row=0;row<65;row++) {
+  const y=337+row*10.2;
+  for(let col=-1;col<18;col++) {
+    const x=318+col*28+(row%2)*14,dy=(x-326)*-.222;
+    if(random()<.85)line(p,x,y+dy,x+26,y+dy-5.77,
+      row%3?'rgba(37,61,63,.16)':'rgba(241,213,167,.21)',.65+random()*.9);
+    if(random()<.65)line(p,x,y+dy,x,y+dy+9,'rgba(35,65,61,.16)',.9);
+  }
+}
+p.restore();
+for(let j=0;j<118;j++){
+  const x=369+random()*416,y=248-.19*(x-370)+random()*56;
+  line(p,x,y,x-18,y+25,'rgba(160,183,161,.13)',1+random()*2);
+}
+for(const [x,y] of [[419,205],[483,190],[713,149],[792,178]]){
+  shape(p,`M${x} ${y+40} v-40 l18-4 10 4 v36Z`,'#456062');
+  shape(p,`M${x-3} ${y} l22-6 13 5 -24 6Z`,'#99a398');
+  line(p,x+5,y+4,x+5,y+34,'#798984',2);
+}
+function windowPane(g,x,y,w,h,kind,variant) {
+  g.save();
+  g.transform(1,-.21,0,1,x,y);
+  const lit=kind===1, dim=kind===2;
+  if(lit){
+    g.fillStyle=radial(g,w*.5,h*.46,w*1.26,[[0,'rgba(255,184,82,.38)'],[1,'rgba(255,184,82,0)']]);
+    g.fillRect(-w*.8,-h*.4,w*2.6,h*1.8);
+  }
+  rect(g,-6,-7,w+14,h+12,'rgba(185,179,150,.65)');
+  rect(g,-3,-3,w+7,h+8,'#455853');
+  rect(g,0,0,w,h,linear(g,0,0,w,h,lit?
+    [[0,'#ffedb5'],[.42,'#ffce7e'],[1,'#b57555']]:
+    dim?[[0,'#92aaa2'],[1,'#577674']]:[[0,'#4b6167'],[1,'#283e4b']]));
+  if(lit && variant%3===0) {
+    shape(g,`M0 0 H${w*.29} Q${w*.18} ${h*.55} ${w*.38} ${h} H0Z`,'#ba7456');
+    shape(g,`M${w} 0 H${w*.76} Q${w*.83} ${h*.76} ${w*.63} ${h} H${w}Z`,'#c6875b');
+  }
+  if(lit && variant%3===1){
+    shape(g,`M${w*.40} ${h*.64} h${w*.29} l-3 -12 h-${w*.18}Z`,'#704d40');
+    line(g,w*.55,h*.64,w*.55,h,'#6f5343',2);
+    oval(g,w*.54,h*.58,w*.36,h*.19,'rgba(255,230,143,.24)');
+  }
+  if(lit && variant%3===2){
+    for(let i=0;i<7;i++)line(g,2,5+i*h*.093,w-2,5+i*h*.093,'rgba(113,76,58,.3)',2.7);
+  }
+  if(!lit)shape(g,`M1 1 H${w-2} L2 ${h*.63}Z`,'rgba(198,224,204,.12)');
+  line(g,w*.51,0,w*.51,h,lit?'#77533d':'#526963',Math.max(2,w*.055));
+  line(g,0,h*.55,w,h*.55,lit?'#986b4e':'#536861',2.2);
+  shape(g,`M-7 ${h} H${w+7} v5 H-7Z`,'#465b58');
+  line(g,-6,h+1,w+7,h+1,lit?'#d6ac74':'#a3afa0',2);
+  g.restore();
+}
+const litMap=[[0,2,0,1,0],[1,0,1,0,2],[1,2,1,0,1],[0,1,0,1,0]];
+for(let row=0;row<4;row++){
+  for(let col=0;col<5;col++){
+    windowPane(p,354+col*79,364+row*115-col*16+(row%2)*4,45+col%2*5,58,litMap[row][col],row+col);
+  }
+}
+for(let j=0;j<5;j++){
+  const x=807+j%2*55,y=330+Math.floor(j/2)*143+j%2*23;
+  shape(p,`M${x} ${y} l36 13 v65 l-36-13Z`,j===1?'#d5a869':'#3a545b');
+  line(p,x+14,y+5,x+14,y+70,'#52716d',3);
+}
+for(const x of [337,747]){
+  const y=341-(x-337)*.22;
+  line(p,x+4,y,x+4,y+542,'rgba(33,58,57,.30)',11);
+  line(p,x,y,x,y+537,'#556e6a',6);
+  line(p,x-1,y,x-1,y+537,'#a0aa92',1.5);
+  for(let j=0;j<8;j++)line(p,x-5,y+18+j*62,x+5,y+18+j*62,'#3e5756',2);
+}
+shape(p,'M0 340 L115 298 L218 333 L320 317 V900 H0Z',
+  linear(p,0,344,290,750,[[0,'#9fa897'],[.60,'#647e79'],[1,'#486768']]));
+shape(p,'M0 342 L117 285 L234 326 L323 305 L323 332 L232 353 L118 312 L0 365Z','#526c69');
+line(p,0,341,118,286,'#bac1a5',3);
+for(let j=0;j<6;j++){
+  let x=25+(j%3)*90,y=417+Math.floor(j/3)*166+(j%3)*11;
+  windowPane(p,x,y,53,75,j===2?1:j%2?0:2,j+5);
+}
+rect(p,0,0,W,H,linear(p,0,40,810,900,[[0,'rgba(255,233,198,.21)'],[.56,'rgba(163,201,190,.06)'],[1,'rgba(55,92,93,.13)']]));
+const pixels=p.getImageData(0,0,W,H).data;
+const [haze, hz]=layer();
+hz.filter='blur(12px)';
+hz.drawImage(city,-16,-16,932,932);
+hz.filter='none';
+
+// The vignette and the coarser dry-brush tooth are cached as one overlay.
+const [patina, pa]=layer();
+const [grain, gr]=layer(450,450);
+const paper=gr.createImageData(450,450);
+for(let i=0;i<paper.data.length;i+=4) {
+  const v=random(), f=random();
+  paper.data[i]=v>.5?233:29;
+  paper.data[i+1]=v>.5?223:54;
+  paper.data[i+2]=v>.5?186:63;
+  paper.data[i+3]=Math.floor(f*f*14);
+}
+gr.putImageData(paper,0,0);
+pa.drawImage(grain,0,0,W,H);
+rect(pa,0,0,W,H,radial(pa,483,415,675,[[0,'rgba(26,55,61,0)'],[.64,'rgba(26,55,61,0)'],[1,'rgba(24,47,51,.26)']]));
+
+const rain=Array.from({length:225},()=>[
+  random()*1160-130,random(),8+random()*36,165+random()*480,
+  .055+random()*.28,.55+random()*1.5
+]);
+function rainField(t,amount,foreground) {
+  for(let j=foreground?0:68;j<(foreground?68:rain.length);j++) {
+    const [x,q,l,v,a,w]=rain[j],y=fract(q+t*v/1120)*1120-100;
+    const drift=x-y*.165+12*Math.sin(t*.83+q*5);
+    line(c,drift,y,drift-l*.205,y+l,foreground?'rgba(220,244,225,'+(a*amount)+')':'rgba(227,242,222,'+(a*amount)+')',w);
+  }
+}
+const puddleDrops=Array.from({length:29},()=>[random()*970,random(),random()*4.5,random()]);
+
+// The lens traces both air/water interfaces. The exit ray looks up pixels
+// from the same painted courtyard. Vertical stretch approximates the
+// pendant shape while the spherical surface supplies the optical normals.
+const LENS=218;
+const [lens, le]=layer(LENS,LENS);
+const lensImage=le.createImageData(LENS,LENS);
+const lensRays=[];
+const nWater=1.333;
+function direction(x,y,z,nx,ny,nz,index) {
+  const cos=-(x*nx+y*ny+z*nz);
+  const f=1-index*index*(1-cos*cos);
+  if(f<0)return null;
+  const k=index*cos-Math.sqrt(f);
+  return [index*x+k*nx,index*y+k*ny,index*z+k*nz];
+}
+for(let y=0;y<LENS;y++)for(let x=0;x<LENS;x++){
+  const u=(x+.5-LENS*.5)/(LENS*.481),v=(y+.5-LENS*.5)/(LENS*.481),rr=u*u+v*v;
+  if(rr>=1)continue;
+  const z=Math.sqrt(1-rr);
+  const a=direction(0,0,-1,u,v,z,1/nWater);
+  const travel=-2*(a[0]*u+a[1]*v+a[2]*z);
+  const ex=u+a[0]*travel,ey=v+a[1]*travel,ez=z+a[2]*travel;
+  const b=direction(a[0],a[1],a[2],-ex,-ey,-ez,nWater);
+  if(!b)continue;
+  const axial=1/Math.max(.25,-b[2]);
+  lensRays.push([4*(y*LENS+x),ex+b[0]*axial*4.45,ey+b[1]*axial*4.45,
+    .032+.75*Math.pow(1-z,4.6),clamp((1-Math.sqrt(rr))*LENS*.46),u,v]);
+}
+function lensTexture(t) {
+  const data=lensImage.data, px0=538+20*Math.sin(t*.56),py0=430+20*Math.sin(t*.38);
+  for(let i=0;i<lensRays.length;i++){
+    const [j,u,v,f,alpha,sx,sy]=lensRays[i];
+    const x=Math.max(0,Math.min(899,Math.round(px0+u*126+sy*18)));
+    const y=Math.max(0,Math.min(899,Math.round(py0+v*127)));
+    const s=(y*W+x)*4, edged=(sx<-0.45||sy<-.65);
+    data[j]=Math.min(255,pixels[s]*1.17+(edged?217:52)*f);
+    data[j+1]=Math.min(255,pixels[s+1]*1.12+(edged?229:85)*f);
+    data[j+2]=Math.min(255,pixels[s+2]*1.08+(edged?209:90)*f);
+    data[j+3]=255*alpha;
+  }
+  le.putImageData(lensImage,0,0);
+}
+function tear(x,y,rx,ry,neck,t,opacity=1) {
+  c.save();c.translate(x,y);c.scale(rx,ry);
+  c.globalAlpha=opacity;
+  const lip=-1.06-neck*.35;
+  const edge=new Path2D(`M0 ${lip} C.11 ${lip} .18 ${-.94-neck*.12} .37 -.84
+    C.76 -.66 1 -.27 .99 .19 C.98 .70 .54 1.04 0 1.06
+    C-.57 1.05 -.99 .70 -1 .19 C-1.02 -.24 -.78 -.65 -.38 -.84
+    C-.20 ${-.96-neck*.12} -.12 ${lip} 0 ${lip}Z`);
+  c.save();c.clip(edge);
+  rect(c,-1.2,-1.56,2.4,2.7,linear(c,-.4,-1.10,.42,1.15,[
+    [0,'#becdb0'],[.69,'#557979'],[1,'#b2bfa0']
+  ]));
+  lensTexture(t);
+  c.drawImage(lens,-1.045,-1.05,2.09,2.14);
+  rect(c,-1.2,-1.46,2.4,2.65,radial(c,-.10,.02,1.06,[[0,'rgba(14,42,45,0)'],[.73,'rgba(14,42,45,0)'],[1,'rgba(15,37,44,.67)']]));
+  shape(c,'M-.83 .31 C-.92 -.18 -.64 -.71 -.33 -.84 M.31 .89 Q.79 .76 .87 .47',null,'rgba(247,244,210,.87)',.025);
+  shape(c,'M-.88 .27 Q-.91 .01 -.83 -.20',null,'rgba(242,251,219,.66)',.053);
+  shape(c,'M.19 .90 Q.45 .85 .60 .72',null,'rgba(255,200,129,.62)',.018);
+  oval(c,-.72,-.49,.087,.029,'#edf2ce',-1);
+  c.restore();
+  c.lineWidth=.021;c.strokeStyle='rgba(224,235,210,.66)';c.stroke(edge);
+  c.restore();
+}
+
+const [stone, st]=layer(900,330);
+rect(st,0,0,900,330,linear(st,22,0,510,330,[
+  [0,'#748982'],[.2,'#586d69'],[.62,'#354e52'],[1,'#253c47']
+]));
+for(let j=0;j<4700;j++){
+  const x=random()*900,y=random()*333;
+  const w=.4+Math.pow(random(),3)*22;
+  rect(st,x,y,w,random()*2.8,j%2?'rgba(206,219,181,.11)':'rgba(9,35,42,.18)');
+}
+for(let j=0;j<32;j++){
+  const x=random()*920,y=random()*312;
+  shape(st,`M${x} ${y} q${11+random()*24} -3 ${34+random()*42} 3 l${8+random()*8} 1`,
+    null,j%2?'rgba(36,74,69,.42)':'rgba(210,222,183,.19)',1+random()*3);
+}
+function ledge(t) {
+  c.save();
+  c.transform(1,-.13,0,1,0,645);
+  shape(c,'M0 -9 L900 -3 V330 H0Z','#324c50');
+  c.drawImage(stone,0,0);
+  rect(c,0,0,900,9,'#a8b4a0');
+  line(c,0,1,900,1,'#e4debc',2);
+  shape(c,'M0 77 Q196 66 404 71 T900 55 V76 Q633 103 403 89 T0 105Z','#2c454a');
+  line(c,0,76,898,63,'rgba(198,203,169,.49)',2);
+  for (const [x,y,b,s] of puddleDrops) {
+    const q=fract((t+b)*.52),py=17+y*54;
+    c.beginPath();c.ellipse(x,py,1+q*(13+s*25),.6+q*2.8,0,0,TAU);
+    c.strokeStyle='rgba(214,227,197,'+((1-q)*.32)+')';c.lineWidth=1.2;c.stroke();
+  }
+  c.restore();
+}
+
+// Backlit ink-and-gouache character. The body anchors the foreground and
+// the eyes lead the match cut from watching windows to watching water.
+function cat(t, ending) {
+  c.save();
+  const breath=2.5*Math.sin(TAU*t/3.8);
+  align(c,228+9*fade(1.2,6.8,t),573+breath,1.15);
+  if(ending){c.translate(7+8*fade(26.2,28.5,t),7-6*fade(27.2,29,t));c.rotate(.04);}
+  oval(c,-47,82,147,16,'rgba(13,40,46,.50)');
+  c.lineCap='round';
+  shape(c,'M-89 36 C-159 42 -188 13 -169 -24 C-149 -62 -112 -60 -106 -39',null,'#162d37',20);
+  shape(c,'M-159 -42 C-142 -56 -120 -55 -112 -44',null,'#617579',3);
+  const fur=linear(c,-105,-116,81,109,[[0,'#3d525b'],[.26,'#243943'],[.67,'#101d29'],[1,'#1c3039']]);
+  shape(c,'M-120 78 C-143 63 -139 33 -135 15 C-144 -25 -127 -55 -98 -67 C-75 -78 -43 -62 -21 -50 C24 -72 64 -56 73 -17 C91 6 84 32 58 55 C34 77 21 82 -24 80 C-60 87 -94 86 -120 78Z',fur,'#142730',2);
+  shape(c,'M-126 37 C-149 -15 -123 -58 -87 -65 C-68 -67 -49 -58 -45 -51 C-81 -68 -100 -47 -116 -29 C-125 -13 -125 20 -126 37Z','#48616a');
+  shape(c,'M-118 66 C-94 50 -48 47 -35 52 C-23 69 -32 81 -57 82 L-111 81 Q-132 77 -118 66Z','#152631');
+  shape(c,'M-22 70 C-9 60 19 55 49 60 C63 65 66 78 54 82 H-25 Q-29 76 -22 70Z','#233a45');
+  line(c,40,71,44,80,'#42595f',1.5);
+  line(c,48,71,52,80,'#42595f',1.5);
+
+  const lean=fade(2.2,7.05,t), look=ending?1:lean;
+  c.translate(mix(0,20,look),mix(0,19,look));
+  c.rotate(.015+.18*look+(ending?-.085*fade(26.7,28.7,t):0));
+  const wet=linear(c,-35,-136,79,77,[[0,'#4a5a60'],[.34,'#273743'],[.72,'#111c28'],[1,'#263e47']]);
+  shape(c,'M-62 -51 Q-68 -79 -57 -124 Q-22 -114 -4 -82 Q16 -88 39 -80 Q50 -112 77 -125 Q90 -88 84 -53 C107 -25 107 12 88 38 Q69 60 35 63 C-4 63 -55 40 -65 13 Q-80 -17 -62 -51Z',wet,'#1b2b32',2.5);
+  shape(c,'M-57 -111 Q-29 -100 -14 -78 Q-42 -75 -54 -59 Q-62 -79 -57 -111Z','#855f62');
+  shape(c,'M75 -111 Q82 -89 79 -62 Q66 -75 48 -78 Q58 -101 75 -111Z','#a0706a');
+  shape(c,'M-59 -123 Q-45 -121 -34 -106 M76 -124 Q84 -106 85 -87 M-61 -52 Q-73 -31 -68 -11',null,'#a3ae9a',2.4);
+  shape(c,'M-44 35 C-11 60 50 66 79 44 C59 74 0 72 -30 55Z','#455c64');
+  const blink = (a,w)=>Math.pow(clamp(1-Math.abs(t-a)/w),1.4);
+  const open=1-.94*Math.max(blink(3.26,.19),blink(6.81,.24),blink(25.93,.22),blink(28.82,.24));
+  function eye(x,y,rx,ry) {
+    oval(c,x,y,rx*1.12,ry*open*1.15,'#263239',.14);
+    oval(c,x,y,rx,ry*open,linear(c,x,y-ry,x,y+ry,[[0,'#ffdc91'],[.55,'#ddb66c'],[1,'#9b783e']]),.14);
+    c.save();
+    c.beginPath();c.ellipse(x,y,rx,ry*open,.14,0,TAU);c.clip();
+    oval(c,x+rx*.31,y+look*4,rx*.52,ry*.71,'#162630',.11);
+    oval(c,x+rx*.41-3,y-ry*.29+look*4,rx*.17,rx*.15,'#fff3c7');
+    c.restore();
+  }
+  eye(22,-12,20,18);eye(69,-10,15,16);
+  shape(c,'M84 11 Q91 8 97 12 Q93 19 89 21 Q85 17 84 11Z','#ac7974');
+  shape(c,'M89 21 Q89 27 81 31 M89 22 Q92 25 96 24',null,'#627075',1.25);
+  const twitch=.065*Math.sin(t*5.1)+.09*fade(5.5,7,t);
+  c.save();c.translate(80,26);c.rotate(twitch);
+  for(let j=0;j<3;j++){
+    shape(c,`M-11 ${j*4} Q15 ${j*2-9} ${41+j*6} ${j*13-12}`,null,'rgba(219,225,207,.67)',1.2-j*.15);
+    shape(c,`M-29 ${j*4-1} Q-54 ${j*6-8} ${-73-j*5} ${j*11-15}`,null,'rgba(195,211,203,.55)',1.1-j*.13);
+  }
+  c.restore();
+  shape(c,'M-35 -56 Q-23 -62 -10 -58 M-51 -44 L-57 -35 M55 -70 L63 -67',null,'rgba(154,180,177,.37)',1.7);
+  c.restore();
+}
+
+function bridgeDrop(t,ending) {
+  const y=525+(ending?10:0);
+  c.save();c.translate(540,y);
+  shape(c,'M-316 -152 Q-138 -89 40 -38 L380 46 L378 78 Q110 16 -65 -43 L-324-119Z',
+    linear(c,-5,-91,-5,29,[[0,'#a1ad98'],[.44,'#6c8278'],[.63,'#3d5758'],[1,'#283e46']]));
+  shape(c,'M-313 -150 Q-68 -61 75 -29 L378 47',null,'rgba(225,225,186,.77)',2.25);
+  shape(c,'M-320 -119 Q-130 -58 49 -11 L378 77',null,'#243e43',2);
+  for(let j=0;j<9;j++){
+    const x=-258+j*64;
+    const sy=-100+.31*(x+258)+2.2*Math.sin(j);
+    line(c,x,sy,x+21,sy+7,'rgba(218,222,188,.34)',1.3);
+  }
+  c.restore();
+  const x=584;
+  if(!ending){
+    const grew=fade(0,7.5,t),rr=5.8+7.2*grew;
+    tear(x,y-12+rr,rr,rr*1.21,.23,t);
+    if(t>4.7) {
+      c.fillStyle=radial(c,x-3,y-10,32,[[0,'rgba(237,221,155,.28)'],[1,'rgba(237,221,155,0)']]);
+      c.fillRect(x-37,y-43,74,74);
+    }
+  } else {
+    const q=fade(25,29.8,t);
+    oval(c,x,y-9+q*4,2+q*2,2+q*4,'rgba(228,229,189,.73)');
+  }
+}
+
+// Water plane. Pixel rows map into reflected facade coordinates. The
+// analytical wave packet changes the two screen-space surface derivatives.
+const SW=400,SH=125;
+const [water,wctx]=layer(SW,SH);
+const waterImage=wctx.createImageData(SW,SH);
+const TA=17.5, IMPACT=20, BACK=25;
+const CUP=655;
+function reflectiveWater(t,top,hitX) {
+  const at=t-IMPACT,data=waterImage.data;
+  const waveR=at>0?at*98:0;
+  const energy=at>0?Math.exp(-at*.54):0;
+  const damp=fade(0,.10,at)*energy;
+  for(let j=0;j<SH;j++){
+    const fy=j/(SH-1), screenY=top+fy*(900-top);
+    const py=522-fy*475,dy=(screenY-CUP)*2.85;
+    for(let i=0;i<SW;i++){
+      const sx=(i-W*.5*SW/W)*W/SW;
+      const dx=sx+450-hitX;
+      const rr=Math.sqrt(dx*dx+dy*dy);
+      const k=(rr-waveR)/21;
+      const slope=damp*Math.cos(k*3.1)*Math.exp(-k*k*.32);
+      const micro=2.1*Math.sin(i*.086+j*.51+t*3.8)+3.5*Math.sin(j*.71-i*.014+t*1.2);
+      const x=clamp((535+sx*(.69+.30*fy)+slope*72*dx/(rr+1)+micro)/899)*899|0;
+      const y=clamp((py+slope*89*dy/(rr+1)+micro*2.5)/899)*899|0;
+      const src=(y*W+x)*4,dst=(j*SW+i)*4;
+      const light=slope>0?slope*39:0;
+      const f=.56-.18*fy;
+      data[dst]=23+pixels[src]*f+light;
+      data[dst+1]=45+pixels[src+1]*f+light;
+      data[dst+2]=51+pixels[src+2]*f+light*.68;
+      data[dst+3]=255*fade(0,.14,fy);
+    }
+  }
+  wctx.putImageData(waterImage,0,0);
+  c.drawImage(water,0,top,W,900-top);
+  for(const [x,y,s,r] of puddleDrops){
+    const age=fract(t*.47+s);
+    const y0=top+(900-top)*(.09+.90*y);
+    c.beginPath();c.ellipse(x,y0,1+age*(11+r*18),.8+age*(1+y*7),0,0,TAU);
+    c.strokeStyle='rgba(190,223,202,'+((1-age)*(.12+.16*y))+')';c.lineWidth=1+y*1.35;c.stroke();
+  }
+  if(at>.03) {
+    for(let j=0;j<6;j++){
+      const u=at-j*.128;
+      if(u<=0)continue;
+      const rx=u*98+5,alpha=Math.exp(-at*.68)*(1-j*.1)*fade(0,.20,u);
+      c.beginPath();c.ellipse(hitX,CUP,rx,rx*.351,0,.09,Math.PI*1.72);
+      c.strokeStyle='rgba(227,227,170,'+(alpha*.54)+')';c.lineWidth=2.1-j*.17;c.stroke();
+      c.beginPath();c.ellipse(hitX,CUP+3,rx+3,rx*.35+.9,0,.07,Math.PI*1.86);
+      c.strokeStyle='rgba(26,52,60,'+(alpha*.54)+')';c.lineWidth=2.5;c.stroke();
+    }
+  }
+}
+const crownJets=Array.from({length:21},(_,i)=>[
+  i*TAU/21+random()*.22, .63+random()*.37, 41+random()*47, .67+random()*.44
+]);
+const sparks=Array.from({length:78},()=>[
+  random()*TAU,20+random()*117,25+random()*145,random()*.38,1.1+random()*4.3,.61+random()*.43
+]);
+function splash(t,x) {
+  const age=t-IMPACT;
+  if(age<0 || age>2.25)return;
+  const y=CUP;
+  const crest=fade(0,.41,age)*(1-fade(.46,1.3,age));
+  const spread=42+100*fade(0,1.1,age);
+  oval(c,x,y+6,spread*1.03,spread*.355,'rgba(35,70,74,'+(crest*.8)+')');
+  function vertex(j,outer) {
+    const [angle,skew,h,s]=crownJets[(j+crownJets.length)%crownJets.length];
+    const rx=spread*(outer?1:.61)*skew;
+    return [x+Math.cos(angle)*rx,y+Math.sin(angle)*rx*.35-(outer?h*crest*s*1.20:0),Math.sin(angle)];
+  }
+  const indices=crownJets.map((_,i)=>i);
+  indices.sort((a,b)=>vertex(a,true)[2]-vertex(b,true)[2]);
+  for(const j of indices){
+    const a=vertex(j,false),b=vertex(j+1,false),h=vertex(j,true),k=vertex(j+1,true);
+    const back=h[2]<0;
+    const mx=(h[0]+k[0])*.5,my=(h[1]+k[1])*.5+14*crest;
+    const d=`M${a[0]} ${a[1]} Q${h[0]} ${h[1]+10*crest} ${h[0]} ${h[1]}
+      Q${mx} ${my} ${k[0]} ${k[1]} Q${k[0]} ${k[1]+14*crest} ${b[0]} ${b[1]}Z`;
+    c.globalAlpha=crest*(back?.73:1);
+    shape(c,d,linear(c,x,y-111,x,y+26,[
+      [0,'rgba(241,226,170,.59)'],[.55,'rgba(90,150,152,.52)'],[1,'rgba(51,84,89,.88)']
+    ]),back?'rgba(204,229,208,.68)':'rgba(227,227,175,.86)',1.5);
+  }
+  c.globalAlpha=1;
+  for(const [a,v,h,d,r,g] of sparks) {
+    const dt=age-d;
+    if(dt<=0)continue;
+    const height=h*dt-115*g*dt*dt;
+    if(height<0)continue;
+    const q=fade(0,.09,dt),sr=15+v*dt;
+    const px=x+sr*Math.cos(a),py=y+.32*sr*Math.sin(a)-height;
+    oval(c,px,py,r*q,r*q*.72,'rgba(129,175,166,.87)',a);
+    oval(c,px-.37*r*q,py-.33*r*q,r*q*.47,r*q*.34,'rgba(251,235,187,.85)',a);
+  }
+  const rebound=fade(.34,.65,age)*(1-fade(.76,1.34,age));
+  if(rebound>.001){
+    const height=79*rebound;
+    shape(c,`M${x-19} ${y} Q${x-8} ${y-height*.3} ${x-4} ${y-height} Q${x} ${y-height-10} ${x+4} ${y-height} Q${x+9} ${y-height*.29} ${x+20} ${y}Z`,
+      'rgba(135,182,170,.72)','rgba(235,230,185,.83)',1.6);
+  }
+}
+function macroRail(t,shift) {
+  c.save();c.translate(0,shift);
+  c.transform(1,.24,0,1,0,104);
+  c.drawImage(stone,0,0,900,137);
+  rect(c,0,0,900,5,'#bdc3a6');
+  rect(c,0,93,900,42,linear(c,0,91,0,138,[[0,'#4c6c69'],[.60,'#324e54'],[1,'#1d3b44']]));
+  line(c,0,100,900,100,'#99a599',2);
+  line(c,0,132,900,132,'#739895',2);
+  for(let i=0;i<18;i++){
+    const x=i*58;
+    shape(c,`M${x-33} 105 q37 2 65 .5 M${x-43} 113 l${18+i%4*8} 1`,
+      null,i%2?'rgba(157,188,172,.25)':'rgba(15,40,45,.38)',.8+i%5*.45);
+  }
+  for(let i=0;i<6;i++){
+    const x=111+i*158,y=101+Math.sin(i)*9;
+    oval(c,x,y,9,7,'#253f47');
+    oval(c,x-1,y-1,5.5,4,'#6b8582');
+    line(c,x-4,y-2,x+4,y+1,'#283f49',1.3);
+  }
+  c.restore();
+}
+function wide(t,ending){
+  const z=1.03+.059*fade(0,7.5,t);
+  c.save();
+  c.translate(450,481);c.scale(ending?1.01:z,ending?1.01:z);c.translate(-450,-481);
+  c.drawImage(city,0,0);
+  rainField(t,.79,false);
+  bridgeDrop(t,ending);
+  ledge(t);
+  cat(t,ending);
+  rainField(t,.61,true);
+  c.restore();
+}
+function close(t) {
+  const drift=fade(16.38,19.2,t);
+  const approach=fade(7.5,15.2,t);
+  const px=470+18*Math.sin((t-7.5)*.67)+16*drift;
+  const growth=fade(8.2,16.98,t);
+  const stretch=fade(15.3,TA,t);
+  const feeds=[11.25,13.75,15];
+  const shimmy=feeds.reduce((total,event)=>{
+    const d=t-event;
+    return total+(d<0?0:Math.sin(d*15)*Math.exp(-d*4.5)*5);
+  },0);
+  const rx=96+47*growth+shimmy;
+  const ry=108+55*growth+26*stretch-shimmy;
+  const shift=-375*drift-46*approach;
+  const rail=236+px*.24+shift;
+  const fall=clamp((t-TA)/(IMPACT-TA));
+  const ground=930-426*fade(17.15,19.4,t);
+  const y=rail+ry*(1.05+.30*stretch)+Math.pow(fall,1.76)*548;
+  const hitX=475;
+  const opticalY=t<TA?y:mix(y,CUP-3,fade(18,20,t));
+  const dash=fade(18.8,22.3,t);
+  c.save();
+  c.translate(475,CUP-95*dash);c.scale(1+.38*dash,1+.38*dash);c.translate(-475,-CUP);
+  const s=1.14+.17*drift;
+  c.drawImage(haze,-95-95*drift,-20-136*drift,900*s,900*s);
+  rect(c,0,0,900,900,linear(c,0,0,900,900,[[0,'rgba(224,224,186,.23)'],[.55,'rgba(95,138,131,.10)'],[1,'rgba(16,61,70,.31)']]));
+  rainField(t,t>=TA?.34:.57,false);
+  if(ground<900)reflectiveWater(t,ground,hitX);
+  macroRail(t,shift);
+  if(t<TA){
+    const q=fade(15.6,TA,t);
+    shape(c,`M${px-12} ${rail-7} Q${px-5} ${rail+20} ${px-10} ${rail+39+35*q}
+      L${px+10} ${rail+41+34*q} Q${px+4} ${rail+18} ${px+12} ${rail-8}Z`,
+      linear(c,px-11,rail,px+11,rail+7,[[0,'#e0e1b9'],[.38,'#6d9c98'],[1,'#446e78']]));
+    for(const [event,dir] of [[11.25,-1],[13.75,1],[15,-1]]){
+      const a=fade(event-1.1,event,t),f=fade(event,event+.25,t);
+      if(a>0 && f<1) {
+        const x=px+dir*265*(1-a),sy=236+x*.24+shift;
+        oval(c,x,sy+5+f*17,7*(1-f)+1,7*(1-f)+1,'rgba(205,224,200,.8)');
+        oval(c,x+1,sy+6,3.6*(1-f)+.2,4*(1-f)+.2,'#6d9393');
+      }
+    }
+  }
+  if(t<IMPACT){
+    const pinched=fade(TA,TA+.35,t)*(1-fade(TA+.52,18.7,t));
+    const flatten=fade(19.67,IMPACT,t);
+    const scale=1-.75*fall;
+    const x=mix(px,hitX,fade(TA,19.95,t));
+    tear(x,opticalY-27*flatten,rx*scale*(1+.30*flatten),ry*scale*(1-.68*flatten),
+      (.20+.67*stretch)*(1-fade(TA,17.9,t))+.38*pinched,t);
+  }
+  if(t>=IMPACT)splash(t,hitX);
+  c.restore();
+  rainField(t,.76,true);
+}
+function paint(seconds) {
+  const t=Math.max(0,Math.min(29.5,+seconds||0));
+  c.resetTransform();c.globalAlpha=1;c.globalCompositeOperation='source-over';
+  c.filter='none';c.lineCap='round';c.lineJoin='round';
+  if(t<7.5 || t>=BACK)wide(t,t>=BACK);
+  else close(t);
+  c.drawImage(patina,0,0);
+}
+window.renderFrame = seconds => {
+  paint(seconds);
+  return frame.toDataURL('image/png');
+};
+
+let playback=0, position=0, previous=0;
+function tick(now) {
+  if(window.__clawedCapture)return;
+  if(previous)position=Math.min(DURATION,position+(now-previous)/1000);
+  previous=now;paint(position);
+  playback=position<DURATION?window.requestAnimationFrame(tick):0;
+}
+function toggle(){
+  if(window.__clawedCapture)return;
+  if(playback){window.cancelAnimationFrame(playback);playback=0;return;}
+  if(position>=DURATION)position=0;
+  previous=0;playback=window.requestAnimationFrame(tick);
+}
+frame.addEventListener('click',toggle);
+frame.addEventListener('keydown', event=>{
+  if(event.key!==' ' && event.key!=='Enter')return;
+  event.preventDefault();toggle();
+});
+window.addEventListener('clawed:capture',()=>{
+  if(playback)window.cancelAnimationFrame(playback);
+  playback=0;
+});
+paint(0);
+window.ready = true;
+})();
+
+
+    // Wrap initAudio to expose variables to window after creation
+    if (typeof initAudio === 'function') {
+      const _originalInitAudio = initAudio;
+      initAudio = async function() {
+        await _originalInitAudio();
+        // Expose parts/loops to window (various naming conventions)
+        // Standard *Part naming
+        if (typeof bassPart !== 'undefined') window.bassPart = bassPart;
+        if (typeof leadPart !== 'undefined') window.leadPart = leadPart;
+        if (typeof drumPart !== 'undefined') window.drumPart = drumPart;
+        if (typeof arpPart !== 'undefined') window.arpPart = arpPart;
+        if (typeof padPart !== 'undefined') window.padPart = padPart;
+        if (typeof kickPart !== 'undefined') window.kickPart = kickPart;
+        if (typeof snarePart !== 'undefined') window.snarePart = snarePart;
+        if (typeof hihatPart !== 'undefined') window.hihatPart = hihatPart;
+        if (typeof chordPart !== 'undefined') window.chordPart = chordPart;
+        if (typeof melodyPart !== 'undefined') window.melodyPart = melodyPart;
+        if (typeof synthPart !== 'undefined') window.synthPart = synthPart;
+        // Standard *Loop naming
+        if (typeof bassLoop !== 'undefined') window.bassLoop = bassLoop;
+        if (typeof drumLoop !== 'undefined') window.drumLoop = drumLoop;
+        if (typeof arpLoop !== 'undefined') window.arpLoop = arpLoop;
+        if (typeof padLoop !== 'undefined') window.padLoop = padLoop;
+        if (typeof mainLoop !== 'undefined') window.mainLoop = mainLoop;
+        // loop* naming convention (e.g., loopKick, loopBass)
+        if (typeof loopKick !== 'undefined') window.loopKick = loopKick;
+        if (typeof loopSnare !== 'undefined') window.loopSnare = loopSnare;
+        if (typeof loopBass !== 'undefined') window.loopBass = loopBass;
+        if (typeof loopPad !== 'undefined') window.loopPad = loopPad;
+        if (typeof loopArp !== 'undefined') window.loopArp = loopArp;
+        if (typeof loopArpLow !== 'undefined') window.loopArpLow = loopArpLow;
+        if (typeof loopArpHigh !== 'undefined') window.loopArpHigh = loopArpHigh;
+        if (typeof loopHihat !== 'undefined') window.loopHihat = loopHihat;
+        if (typeof loopChord !== 'undefined') window.loopChord = loopChord;
+        if (typeof loopMelody !== 'undefined') window.loopMelody = loopMelody;
+        // Expose synths
+        if (typeof bassSynth !== 'undefined') window.bassSynth = bassSynth;
+        if (typeof leadSynth !== 'undefined') window.leadSynth = leadSynth;
+        if (typeof padSynth !== 'undefined') window.padSynth = padSynth;
+        if (typeof arpSynth !== 'undefined') window.arpSynth = arpSynth;
+        if (typeof arpLowSynth !== 'undefined') window.arpLowSynth = arpLowSynth;
+        if (typeof arpHighSynth !== 'undefined') window.arpHighSynth = arpHighSynth;
+        if (typeof kickSynth !== 'undefined') window.kickSynth = kickSynth;
+        if (typeof snareSynth !== 'undefined') window.snareSynth = snareSynth;
+        if (typeof drumSynth !== 'undefined') window.drumSynth = drumSynth;
+        if (typeof hihatSynth !== 'undefined') window.hihatSynth = hihatSynth;
+        // Volume controls and master effects (critical for audio capture)
+        if (typeof vols !== 'undefined') window.vols = vols;
+        if (typeof masterFilter !== 'undefined') window.masterFilter = masterFilter;
+        if (typeof masterReverb !== 'undefined') window.masterReverb = masterReverb;
+        if (typeof masterComp !== 'undefined') window.masterComp = masterComp;
+        if (typeof masterDelay !== 'undefined') window.masterDelay = masterDelay;
+      };
+    }
+  
+</script>
+
+    <script id="html-import-audio-capture">
+      // Store duration for offline render
+      window.audioDuration = 30;
+
+      // Create initToneJsEngine wrapper for offline audio capture
+      // This initializes audio and starts all parts for offline rendering
+      // Accepts optional offlineTransport for Tone.Offline compatibility
+      window.initToneJsEngine = async function(offlineTransport) {
+        // Initialize audio — creates instruments, parts, and schedules song structure
+        // Inside Tone.Offline, Tone.Transport resolves to the offline transport,
+        // so setupSongStructure() events are correctly placed on the offline transport
+        if (typeof initAudio === 'function') {
+          await initAudio();
+        }
+
+        // Stop all parts that may have been started in initAudio
+        const partVars = ['bassPart', 'leadPart', 'drumPart', 'arpPart', 'padPart', 'kickPart', 'snarePart', 'hihatPart', 'chordPart', 'melodyPart', 'synthPart'];
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+
+        // Now start all parts at a consistent offset
+        const startOffset = 0.05; // 50ms offset for safety
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+
+        // Also start any loops (both *Loop and loop* naming conventions)
+        const loopVars = [
+          'bassLoop', 'drumLoop', 'arpLoop', 'padLoop', 'mainLoop',
+          'loopKick', 'loopSnare', 'loopBass', 'loopPad', 'loopArp',
+          'loopArpLow', 'loopArpHigh', 'loopHihat', 'loopChord', 'loopMelody'
+        ];
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+      };
+    </script>
+    <script id="auto-start-script">
+      window.addEventListener('load', async () => {
+        await new Promise(r => setTimeout(r, 500));
+        const startBtn = document.getElementById('startBtn') ||
+                        document.querySelector('.btn-start') ||
+                        document.querySelector('.btn-engage') ||
+                        document.querySelector('.cyber-btn') ||
+                        document.querySelector('button[onclick]') ||
+                        document.querySelector('button');
+        if (startBtn) {
+          console.log('🎵 Auto-starting audio...');
+          startBtn.click();
+          document.body.classList.add('auto-started');
+
+          // Wait for audio to actually start before signaling ready
+          // The click handler is async, so we need to wait for isPlaying to become true
+          await new Promise(resolve => {
+            const checkPlaying = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                resolve();
+              } else {
+                setTimeout(checkPlaying, 50);
+              }
+            };
+            // Start checking, but also set a max timeout of 3 seconds
+            const timeout = setTimeout(() => resolve(), 3000);
+            const check = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                clearTimeout(timeout);
+                resolve();
+              } else {
+                setTimeout(check, 50);
+              }
+            };
+            check();
+          });
+        }
+        
+      });
+      // DURATION: 30
+    </script>
+  
+
+        <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+        <div id="audio-controls"><button id="audio-toggle">▶ Play</button></div>
+<script id="clawed-strudel-bootstrap" type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 96\\n// DURATION: 30\\n// E-flat Lydian. A three-note window motif becomes its descending reflection.\\n// At 17.5 the bowed glass parts. At 20 the dry contact opens the only tutti.\\nconst glass = [\\n  [.625,'g5',.235,.18],[1.25,'bb5',.205,.19],[2.5,'a5',.245,.27],\\n  [3.75,'g5',.16,.21],[5,'f5',.18,.42],[6.25,'bb4',.14,.32],\\n  [7.50,'d6',.23,.30],[8.125,'bb5',.16,.26],[8.75,'c6',.18,.37],\\n  [9.69,'g5',.13,.22],[11.25,'g6',.26,.11],[11.5625,'d6',.10,.12],\\n  [12.50,'a5',.17,.31],[13.75,'f6',.26,.13],[14.0625,'c6',.11,.15],\\n  [15,'eb6',.25,.16],[15.625,'bb5',.20,.28],[16.25,'g5',.18,.29],\\n  [17.5,'d5',.24,.32],[18.125,'bb4',.19,.30],[18.75,'a4',.15,.30],\\n  [19.375,'f4',.15,.20],[20,'eb6 g6',.208,.43],[20.3125,'bb5',.165,.28],\\n  [20.625,'f6',.175,.29],[21.25,'a5',.21,.34],[22.5,'g5',.19,.35],\\n  [23.125,'f5',.15,.30],[24.375,'d5',.11,.30],\\n  [25,'g5',.20,.18],[25.625,'bb5',.15,.21],[26.875,'a5',.15,.23],\\n  [27.5,'f5',.15,.35],[28.75,'eb5',.11,.38]\\n];\\nconst bowed = [\\n  [0,'eb3 bb3 f4',.159,2.22],[2.50,'g3 d4 a4',.159,2.23],\\n  [5,'ab3 eb4 g4',.139,2.23],[7.5,'bb3 f4 c5',.168,2.23],\\n  [10,'g3 bb3 d4',.166,2.31],[12.5,'f3 c4 a4',.171,2.32],\\n  [15,'ab3 eb4 bb4',.16,1.93],[17.5,'d4 f4',.115,1.38],\\n  [20,'eb3 bb3 f4 a4',.215,2.33],[22.5,'c3 g3 d4',.151,2.27],\\n  [25,'g3 bb3 f4',.143,2.21],[27.5,'eb3 bb3 g4',.131,1.53]\\n];\\nconst cello = [\\n  [0,'eb3',.14,1.42],[2.5,'g3',.12,1.19],[5,'ab3',.089,1.56],\\n  [7.5,'bb2',.15,1.60],[10,'g3',.12,1.55],[12.5,'f3',.11,1.72],\\n  [15,'ab3',.13,1.61],[17.5,'d3',.19,.78],[18.75,'bb2',.20,.74],\\n  [20,'eb2 eb3',.29,1.38],[21.25,'bb2',.14,.71],[22.5,'c3',.13,1.4],\\n  [25,'g3',.11,1.18],[27.5,'eb3',.10,1.50]\\n];\\nconst rain = [\\n  [0,.10,2.4],[2.5,.091,2.43],[5,.089,2.42],[7.5,.062,2.38],\\n  [10,.059,2.38],[12.5,.072,2.38],[15,.065,2.2],[17.5,.046,1.66],\\n  [20,.132,.22],[20.4,.11,.36],[21.05,.069,1.33],[22.50,.058,2.36],\\n  [25,.093,2.42],[27.50,.079,1.9]\\n];\\nconst contacts = [\\n  [.25,'eb4',.11,.073],[2.19,'bb3',.075,.061],[3.28,'d4',.056,.06],\\n  [5.94,'g3',.08,.071],[7.5,'f4',.11,.086],[11.25,'bb4',.11,.07],\\n  [13.75,'a4',.13,.07],[15,'g4',.14,.072],[17.5,'d4',.17,.092],\\n  [20,'eb3 bb3',.259,.11],[20.19,'bb4',.14,.065],[20.42,'g5',.105,.12],\\n  [20.91,'f5',.12,.093],[21.25,'a4',.093,.063],[21.88,'eb4',.074,.10],\\n  [25.16,'bb3',.065,.08],[28.13,'f4',.056,.07]\\n];\\nfunction arrange(events, make) {\\n  const bars = Array.from({length:12},()=>[]);\\n  for(const [seconds,...cue] of events) {\\n    const bar = Math.floor(seconds/2.5);\\n    const at = seconds/2.5-bar;\\n    const [pattern,gate] = make(cue);\\n    bars[bar].push(pattern.compress(at,Math.min(1,at+gate/2.5)));\\n  }\\n  return slowcat(...bars.map(hits=>hits.length ? stack(...hits) : silence));\\n}\\nconst pitched = (events) => arrange(events,([notes,gain,len])=>[\\n  stack(...notes.split(' ').map(pitch=>note(pitch))).gain(gain),len\\n]);\\n$: pitched(glass).s('sine').fm(1.53).fmh(2).attack(.008).decay(.23).sustain(.13).release(.42)\\n  .lpf(4800).pan(.66).room(.30).roomsize(2.5)\\n$: pitched(bowed).s('triangle').attack(.48).decay(.60).sustain(.56).release(.67)\\n  .lpf(1090).pan(.42).room(.20).roomsize(2.9)\\n$: pitched(cello).s('triangle').attack(.15).decay(.31).sustain(.48).release(.36)\\n  .lpf(720).pan(.50).room(.13).roomsize(2.1)\\n$: arrange(rain,([gain,len])=>[s('pink').gain(gain),len]).attack(.095).decay(.21)\\n  .sustain(.61).release(.34).hpf(470).lpf(4100).room(.12).pan(.43)\\n$: pitched(contacts).s('triangle').fm(2.15).fmh(3).attack(.005).decay(.089)\\n  .sustain(.09).release(.23).lpf(2900).room(.24).roomsize(2.3).pan(.53)\\n\",\"bpm\":96,\"durationSec\":30,\"renderDurationSec\":30,\"cps\":0.4,\"cycles\":12,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+</body>
+</html>
