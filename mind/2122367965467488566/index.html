@@ -1,0 +1,1280 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  
+  <style>
+    
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+  </style>
+    <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+</head>
+<body>
+    <div id="audio-controls">
+      <button id="audio-toggle" disabled title="Loading Strudel…">⏳ Loading…</button>
+    </div>
+  <script>
+window._errors = [];
+window.addEventListener('error', (e) => {
+  window._errors.push(e.message + ' at ' + e.filename + ':' + e.lineno);
+  console.error(e.message, e.filename, e.lineno);
+});
+
+// DURATION: 60
+const canvas = document.createElement('canvas');
+canvas.width = 900;
+canvas.height = 900;
+document.body.appendChild(canvas);
+const ctx = canvas.getContext('2d');
+(() => {
+  // THERE WAS ALWAYS A HAND. A dark room, a red laser dot, a black cat that chases it. The dot always
+  // leaves one sixteenth before the paw lands. Then it stops an inch from the paws, and it has a pulse.
+  // The cat stops, turns to the camera, and the beam lights up in the dust as the view follows it back
+  // to where it comes from: a hand, the viewer's own, holding the pointer. The thumb lifts and the room
+  // goes black except for two eyes. It presses again; the chase resumes; now the cat watches the hand.
+  //
+  // Clock: 112 BPM, 28 bars of 2.143 s, B = beat position 0..112 (one beat = 0.5357 s).
+  //   B 0-7      the watch (poster frame and loop point): crouched cat looking at the camera, dot ignored
+  //   B 7-56     the chase: darts on the 16ths 3, 6, 10 and 15 of each bar; pounces land on downbeats
+  //   B 52-56    the dot slides to the paws and stops
+  //   B 56-64    the stop: the wiggle, the freeze, the pulse (lub on even beats, dub an eighth later)
+  //   B 64-78    the look back: the beam lights from the dot toward the camera; the view follows it
+  //   B 78-92    the hand: two-shot, hand in the foreground, cat far; thumb lifts B 88-90 (blackout)
+  //   B 92-104   back to the room; the chase resumes, the cat glancing at the camera between pounces
+  //   B 104-112  the watch again, identical to B 0
+  const W = 900, H = 900, DURATION = 60, BPM = 112, BEAT = 60 / BPM, BEATS = 112;
+  const TAU = Math.PI * 2;
+  const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const ease = (u) => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
+  const sstep = (a, b, x) => ease((x - a) / (b - a));
+  const win = (x, a, b, c, d) => sstep(a, b, x) * (1 - sstep(c, d, x));
+  const wrapB = (b) => ((b % BEATS) + BEATS) % BEATS;
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  let seed = 0x1a5e7d07;
+  const rnd = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const hash = (n) => {
+    let x = Math.imul((n | 0) ^ 0x9e3779b9, 0x85ebca6b);
+    x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16;
+    return (x >>> 0) / 4294967296;
+  };
+
+  // ------------------------------------------------------------------ world
+  // World units are px at zoom 1. The wall base (floor/wall junction) is y = 0; the wall is y < 0, the
+  // floor y > 0 receding to a vanishing point at (VPX, VPY). An object standing on the floor at depth y is
+  // scaled by fs(y) relative to the wall plane.
+  const VPX = 150, VPY = -480;
+  const fs = (y) => (y > 0 ? (y - VPY) / -VPY : 1);
+  const AX0 = -1250, AY0 = -1250, AW = 2700, AH = 2500;      // albedo canvas covers this world rect
+
+  // ------------------------------------------------------------------ matrices (canvas order a b c d e f)
+  const mul = (m, n) => [
+    m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1],
+    m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
+    m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]
+  ];
+  const apply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  const T = (x, y) => [1, 0, 0, 1, x, y];
+  const S = (sx, sy) => [sx, 0, 0, sy, 0, 0];
+  const R = (a) => { const c = Math.cos(a), s = Math.sin(a); return [c, s, -s, c, 0, 0]; };
+  const setM = (c, m) => c.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+
+  // ------------------------------------------------------------------ albedo (setup only)
+  // The room as it would look under white light: oak boards, plaster, a white skirting board, an outlet,
+  // and a charger cable that runs from the outlet across the floor toward the camera, to whoever sits there.
+  const albedo = mk(AW, AH);
+  {
+    const a = albedo.getContext('2d');
+    a.setTransform(1, 0, 0, 1, -AX0, -AY0);
+    // wall: plaster with low-frequency mottling and a faint stripe paper
+    a.fillStyle = 'rgb(150,148,156)';
+    a.fillRect(AX0, AY0, AW, -AY0 + 2);
+    for (let i = 0; i < 260; i++) {
+      const x = AX0 + rnd() * AW, y = AY0 + rnd() * (-AY0);
+      const r = 40 + rnd() * 160;
+      const g = a.createRadialGradient(x, y, 0, x, y, r);
+      const v = rnd() < 0.5 ? '255,255,255' : '40,40,60';
+      g.addColorStop(0, `rgba(${v},${0.035 + rnd() * 0.03})`); g.addColorStop(1, `rgba(${v},0)`);
+      a.fillStyle = g; a.fillRect(x - r, y - r, 2 * r, 2 * r);
+    }
+    for (let x = AX0; x < AX0 + AW; x += 46) {
+      a.fillStyle = 'rgba(60,58,74,0.07)'; a.fillRect(x, AY0, 3, -AY0);
+      a.fillStyle = 'rgba(255,255,255,0.05)'; a.fillRect(x + 22, AY0, 1.5, -AY0);
+    }
+    // outlet (a duplex face plate) at x 430, a hand's height above the skirting
+    const OX = 430, OY = -112;
+    a.fillStyle = 'rgb(214,210,200)'; a.beginPath(); a.roundRect(OX - 19, OY - 30, 38, 60, 4); a.fill();
+    a.strokeStyle = 'rgba(70,66,60,0.6)'; a.lineWidth = 1.5; a.stroke();
+    for (const oy of [-13, 13]) {
+      a.fillStyle = 'rgb(190,186,176)'; a.beginPath(); a.roundRect(OX - 12, OY + oy - 9, 24, 18, 5); a.fill();
+      a.fillStyle = 'rgb(30,28,30)'; a.fillRect(OX - 7, OY + oy - 5, 2.5, 8); a.fillRect(OX + 4.5, OY + oy - 5, 2.5, 8);
+    }
+    a.fillStyle = 'rgb(20,20,22)'; a.beginPath(); a.roundRect(OX - 6, OY + 4, 12, 15, 2); a.fill();  // the plug
+    // floor: boards running toward the camera; seams converge on the vanishing point
+    const PW = 38;
+    for (let k = -70; k <= 70; k++) {
+      const x0 = VPX + k * PW, x1 = x0 + PW;
+      const yEnd = AY0 + AH;
+      const sc = (yEnd - VPY) / -VPY;
+      const tone = 0.86 + rnd() * 0.28;
+      a.fillStyle = `rgb(${(124 * tone) | 0},${(86 * tone) | 0},${(56 * tone) | 0})`;
+      a.beginPath();
+      a.moveTo(x0, 0); a.lineTo(x1, 0);
+      a.lineTo(VPX + (x1 - VPX) * sc, yEnd); a.lineTo(VPX + (x0 - VPX) * sc, yEnd); a.closePath(); a.fill();
+      // grain lines inside the board
+      for (let g = 0; g < 4; g++) {
+        const f = 0.15 + rnd() * 0.7;
+        const gx = x0 + PW * f;
+        a.strokeStyle = `rgba(52,32,20,${0.12 + rnd() * 0.14})`; a.lineWidth = 0.8 + rnd() * 0.9;
+        a.beginPath(); a.moveTo(gx, 0); a.lineTo(VPX + (gx - VPX) * sc, yEnd); a.stroke();
+      }
+      // butt joints at staggered real depths (D = L y / (y + 480), L = 620)
+      let D = rnd() * 160;
+      while (D < 560) {
+        const y = 480 * D / (620 - D);
+        const s1 = (y - VPY) / -VPY;
+        a.strokeStyle = 'rgba(30,18,10,0.75)'; a.lineWidth = 1.2 * s1;
+        a.beginPath(); a.moveTo(VPX + (x0 - VPX) * s1, y); a.lineTo(VPX + (x1 - VPX) * s1, y); a.stroke();
+        D += 150 + rnd() * 170;
+      }
+      // the seam itself
+      a.strokeStyle = 'rgba(26,15,9,0.9)'; a.lineWidth = 1.4;
+      a.beginPath(); a.moveTo(x0, 0); a.lineTo(VPX + (x0 - VPX) * sc, yEnd); a.stroke();
+    }
+    // varnish sheen: a faint lighter band across the middle depth (static)
+    const sh = a.createLinearGradient(0, 0, 0, 700);
+    sh.addColorStop(0, 'rgba(255,240,220,0)'); sh.addColorStop(0.45, 'rgba(255,240,220,0.06)'); sh.addColorStop(1, 'rgba(255,240,220,0)');
+    a.fillStyle = sh; a.fillRect(AX0, 0, AW, 700);
+    // skirting board: white paint, a moulded top and a dark junction line
+    a.fillStyle = 'rgb(226,222,212)'; a.fillRect(AX0, -44, AW, 44);
+    a.fillStyle = 'rgb(246,244,236)'; a.fillRect(AX0, -44, AW, 5);
+    a.fillStyle = 'rgba(90,84,74,0.7)'; a.fillRect(AX0, -38, AW, 2);
+    a.fillStyle = 'rgba(255,255,255,0.5)'; a.fillRect(AX0, -35, AW, 1.5);
+    a.fillStyle = 'rgba(40,30,22,0.85)'; a.fillRect(AX0, -2, AW, 3);
+    // the charger cable: out of the outlet, down the wall, along the skirting, then across the floor to
+    // the lower left, toward the person who holds the pointer
+    a.lineCap = 'round'; a.lineJoin = 'round';
+    const cable = new Path2D();
+    cable.moveTo(OX, OY + 18);
+    cable.bezierCurveTo(OX + 2, OY + 60, OX + 8, -30, OX - 10, 6);
+    cable.bezierCurveTo(OX - 60, 22, 120, 30, -60, 120);
+    cable.bezierCurveTo(-240, 230, -420, 420, -760, 1150);
+    a.strokeStyle = 'rgb(16,16,18)'; a.lineWidth = 7; a.stroke(cable);
+    a.strokeStyle = 'rgba(255,255,255,0.22)'; a.lineWidth = 1.6; a.stroke(cable);
+  }
+
+  // ------------------------------------------------------------------ the heartbeat (always there)
+  // lub on every even beat, dub an eighth later; the dot hops with it, the hand swells with it.
+  const pulseAt = (B) => {
+    const ph = ((B % 2) + 2) % 2;
+    const env = (x) => (x < 0 ? 0 : (1 - Math.exp(-x / 0.025)) * Math.exp(-x / 0.16));
+    return env(ph) + 0.62 * env(ph - 0.5) + 0.62 * env(ph + 1.5);   // the last term is the dub just before a wrap
+  };
+
+  // ------------------------------------------------------------------ the dot
+  // Waypoints [B, x, y, kind, glideFrom]: 'dart' = instant at B (one zap); 'glide' = travels from the
+  // previous waypoint between glideFrom and B. y < 0 is on the wall.
+  const DOT = [
+    [0, 110, 272, 'dart'],
+    [7.75, 300, 160, 'dart'],
+    [8.75, 360, 250, 'dart'], [9.5, 215, 265, 'dart'], [10.5, 330, 150, 'dart'], [11.75, -150, 220, 'dart'],
+    [12.75, -200, 170, 'dart'], [13.5, -110, 255, 'dart'], [14.5, -170, 180, 'dart'], [15.75, -70, -170, 'dart'],
+    [16.75, -20, -235, 'dart'], [17.5, -125, -200, 'dart'], [18.5, -60, -300, 'dart'], [19.75, 210, 250, 'dart'],
+    [20.75, 225, 240, 'dart'], [21.5, 205, 262, 'dart'], [22.5, 232, 248, 'dart'], [23.75, 430, 170, 'dart'],
+    [24.75, 390, 95, 'dart'], [25.5, 455, 235, 'dart'], [26.5, 270, 280, 'dart'], [27.75, 40, 120, 'dart'],
+    [28.75, 450, 170, 'dart'], [29.5, 120, 265, 'dart'], [30.5, 430, 285, 'dart'], [31.75, -260, 225, 'dart'],
+    [32.75, -330, 165, 'dart'], [33.5, -200, 255, 'dart'], [34.5, -290, 200, 'dart'], [35.75, -150, -330, 'dart'],
+    [36.75, 10, -265, 'dart'], [37.5, 170, -335, 'dart'], [38.5, 330, -240, 'dart'], [39.75, 420, 205, 'dart'],
+    [40.75, 440, 260, 'dart'], [41.5, 330, 250, 'dart'], [42.5, 445, 275, 'dart'], [43.75, 305, 150, 'dart'],
+    [44.75, 390, 255, 'dart'], [45.5, 265, 140, 'dart'], [46.5, 405, 195, 'dart'], [47.75, 440, 300, 'dart'],
+    [48.75, 432, 304, 'dart'], [49.5, 140, 250, 'dart'], [50.5, 110, 240, 'dart'], [51.75, 60, 255, 'dart'],
+    [56, 142, 262, 'glide', 53],
+    [90, 120, 268, 'dart'],
+    [96.75, -20, 230, 'dart'], [97.5, 70, 282, 'dart'], [98.5, -60, 250, 'dart'], [99.75, 300, 215, 'dart'],
+    [100.75, 240, 150, 'dart'], [101.5, 170, 215, 'dart'], [102.5, 210, 160, 'dart'], [103.75, 110, 272, 'dart']
+  ];
+  const dotRaw = (Bw) => {
+    let i = 0;
+    while (i + 1 < DOT.length && DOT[i + 1][0] <= Bw) i++;
+    const k = DOT[i], n = DOT[i + 1];
+    if (n && n[3] === 'glide' && Bw >= n[4]) {
+      const u = ease((Bw - n[4]) / (n[0] - n[4]));
+      return { x: lerp(k[1], n[1], u), y: lerp(k[2], n[2], u), i };
+    }
+    return { x: k[1], y: k[2], i };
+  };
+  const dotAt = (B) => dotRaw(wrapB(B));
+  const dotOn = (B) => !(B >= 88 && B < 90);                     // the thumb lifts
+  // Time since the most recent dart, and where it came from (for the zip streak).
+  const lastDart = (B) => {
+    let best = null;
+    for (let i = 1; i < DOT.length; i++) {
+      if (DOT[i][3] !== 'dart') continue;
+      if (DOT[i][0] <= B) best = i; else break;
+    }
+    if (best === null) return null;
+    const prev = DOT[best - 1];
+    return { age: B - DOT[best][0], from: { x: prev[1], y: prev[2] }, to: { x: DOT[best][1], y: DOT[best][2] } };
+  };
+
+  // ------------------------------------------------------------------ the cat: poses (rig units)
+  // Facing +x, y down, ground at 0, anchor = the near forepaw. sh/hp: shoulder and hip joints; hd: head
+  // centre; fN fF hN hF: paw targets (near/far fore/hind); mt: metatarsus tilt from vertical; tl: tail
+  // [base angle, curl per segment, wave]; pitch: head pitch (+ looks down); ears; pupil: 0 slit .. 1 round.
+  const POSE = {
+    STAND: { sh: [-3, -21], hp: [-25, -21], hd: [6.5, -28.5], fN: [0, 0], fF: [-4, 0], hN: [-26, 0], hF: [-22.5, 0], mt: 0.3, tl: [-2.3, 0.14, 0.12], tb: [-5.5, -2], scap: 0.3, pitch: 0.1, ears: 0, pupil: 0.75 },
+    CROUCH: { sh: [-5, -11.5], hp: [-24, -12], hd: [4, -13.5], fN: [0, 0], fF: [-3, 0], hN: [-19, 0], hF: [-16.5, 0], mt: 1.25, tl: [2.95, -0.13, 0.08], tb: [-5.5, -1], scap: 1, pitch: 0.15, ears: 0.15, pupil: 0.95 },
+    STRETCH: { sh: [-13, -15], hp: [-36, -16], hd: [-4.5, -21], fN: [0, 0], fF: [-3, 1], hN: [-52, -4], hF: [-49, -6], mt: 1.5, tl: [3.1, -0.04, 0.1], tb: [-5.5, -1.5], scap: 0.4, pitch: 0.35, ears: 0.1, pupil: 0.95 },
+    LAND: { sh: [-5, -14], hp: [-25, -22], hd: [5.5, -17], fN: [0, 0], fF: [-2, 0], hN: [-28, -3], hF: [-25, -5], mt: 0.8, tl: [-2.6, 0.1, 0.1], tb: [-5.5, -2], scap: 0.8, pitch: 0.45, ears: 0.1, pupil: 0.95 },
+    SIT: { sh: [-4, -22.5], hp: [-14, -7.5], hd: [-0.5, -33], fN: [0, 0], fF: [-2.5, 0], hN: [-8, 0], hF: [-5.5, 0], mt: 1.5, tl: [1.2, -0.3, 0.03], tb: [-3, 5], scap: 0, pitch: 0, ears: 0, pupil: 0.6 },
+    REAR: { sh: [-1, -32], hp: [-6, -12], hd: [0.5, -40], fN: [8, -47], fF: [4, -45], hN: [-8, 0], hF: [-4.5, 0], mt: 0.5, tl: [2.3, 0.08, 0.12], tb: [-4, -1], scap: 0.3, pitch: -0.8, ears: 0.1, pupil: 0.95 },
+    REACH: { sh: [-2, -35], hp: [-6, -14], hd: [-3, -41], fN: [8, -57], fF: [3, -55], hN: [-8, -1], hF: [-5, 0], mt: 0.25, tl: [2.0, 0.1, 0.12], tb: [-4, -1], scap: 0.3, pitch: -1.0, ears: 0.1, pupil: 0.95 },
+    EXTEND: { sh: [-6, -18], hp: [-31, -17], hd: [5, -24], fN: [11, -2], fF: [7, -4], hN: [-46, -3], hF: [-42, -5], mt: 1.3, tl: [3.05, -0.03, 0.1], tb: [-5.5, -1.5], scap: 0.5, pitch: 0.2, ears: -0.1, pupil: 0.9 },
+    GATHER: { sh: [-6, -19], hp: [-21, -21], hd: [5, -26], fN: [-12, -1], fF: [-16, -3], hN: [-5, -1], hF: [-9, -2], mt: 0.6, tl: [-2.8, 0.08, 0.1], tb: [-5, -2], scap: 0.5, pitch: 0.2, ears: -0.1, pupil: 0.9 }
+  };
+  const mixPose = (a, b, u) => {
+    const o = {};
+    for (const k in a) o[k] = Array.isArray(a[k]) ? a[k].map((v, i) => lerp(v, b[k][i], u)) : lerp(a[k], b[k], u);
+    return o;
+  };
+  const clonePose = (p) => mixPose(p, p, 0);
+
+  // ------------------------------------------------------------------ the cat: choreography
+  // Segments [B0, B1, kind, params]; a segment blends in from the previous segment's end over `bl` beats.
+  // Kinds: hold (pose at x,y), leap (arc to x1,y1), run (gallop to x1,y1), creep (crouch-walk), turn (flip).
+  const SEG = [];
+  const seg = (b0, b1, kind, p) => SEG.push(Object.assign({ b0, b1, kind, bl: 0.25 }, p));
+  // the watch
+  seg(0, 7, 'hold', { pose: 'CROUCH', x: 0, y: 150, f: 1, wiggle: [6, 7], cam: [[0, 1], [5, 1], [6, 0]], bl: 0 });
+  // the chase
+  seg(7, 8, 'leap', { x0: 0, y0: 150, x1: 110, y1: 272, h: 18, f: 1 });
+  seg(8, 10.5, 'hold', { pose: 'STAND', x: 110, y: 272, f: 1, bl: 0.5 });
+  seg(10.5, 11, 'hold', { pose: 'CROUCH', x: 110, y: 272, f: 1, wiggle: [10.6, 11] });
+  seg(11, 12, 'leap', { x0: 110, y0: 272, x1: 330, y1: 150, h: 20, f: 1 });
+  seg(12, 12.4, 'hold', { pose: 'STAND', x: 330, y: 150, f: 1, bl: 0.3 });
+  seg(12.4, 12.9, 'turn', { x: 330, y: 150, f: 1 });
+  seg(12.9, 14.4, 'run', { x0: 330, y0: 150, x1: -40, y1: 190, f: -1 });
+  seg(14.4, 15, 'hold', { pose: 'CROUCH', x: -40, y: 190, f: -1, wiggle: [14.5, 15] });
+  seg(15, 16, 'leap', { x0: -40, y0: 190, x1: -170, y1: 180, h: 16, f: -1 });
+  seg(16, 16.4, 'hold', { pose: 'STAND', x: -170, y: 180, f: -1, bl: 0.3 });
+  seg(16.4, 16.9, 'turn', { x: -170, y: 180, f: -1 });
+  seg(16.9, 17.4, 'run', { x0: -170, y0: 180, x1: -110, y1: 95, f: 1 });
+  seg(17.4, 19, 'hold', { pose: 'REAR', x: -110, y: 95, f: 1, bl: 0.35, swipe: [17.75, 18.5] });
+  seg(19, 20, 'leap', { x0: -110, y0: 95, x1: -95, y1: 100, h: 46, f: 1, air: 'REACH' });
+  seg(20, 20.5, 'hold', { pose: 'STAND', x: -95, y: 100, f: 1, bl: 0.3 });
+  seg(20.5, 22.5, 'creep', { x0: -95, y0: 100, x1: 95, y1: 220, f: 1 });
+  seg(22.5, 23, 'hold', { pose: 'CROUCH', x: 95, y: 220, f: 1, wiggle: [22.5, 23] });
+  seg(23, 24, 'leap', { x0: 95, y0: 220, x1: 232, y1: 248, h: 16, f: 1 });
+  seg(24, 24.5, 'hold', { pose: 'STAND', x: 232, y: 248, f: 1, bl: 0.3 });
+  seg(24.5, 25.5, 'run', { x0: 232, y0: 248, x1: 345, y1: 210, f: 1 });
+  seg(25.5, 26.5, 'hold', { pose: 'STAND', x: 345, y: 210, f: 1 });
+  seg(26.5, 27, 'turn', { x: 345, y: 210, f: 1 });
+  seg(27, 28, 'leap', { x0: 345, y0: 210, x1: 270, y1: 280, h: 14, f: -1 });
+  seg(28, 28.8, 'hold', { pose: 'STAND', x: 270, y: 280, f: -1, bl: 0.3 });
+  seg(28.8, 29.3, 'turn', { x: 270, y: 280, f: -1 });
+  seg(29.3, 29.6, 'hold', { pose: 'STAND', x: 270, y: 280, f: 1, bl: 0 });
+  seg(29.6, 30.1, 'turn', { x: 270, y: 280, f: 1 });
+  seg(30.1, 30.6, 'hold', { pose: 'STAND', x: 270, y: 280, f: -1, bl: 0 });
+  seg(30.6, 31.1, 'turn', { x: 270, y: 280, f: -1 });
+  seg(31.1, 32, 'hold', { pose: 'STAND', x: 270, y: 280, f: 1, bl: 0 });
+  seg(32, 32.5, 'turn', { x: 270, y: 280, f: 1 });
+  seg(32.5, 34.5, 'run', { x0: 270, y0: 280, x1: -150, y1: 210, f: -1 });
+  seg(34.5, 35, 'hold', { pose: 'CROUCH', x: -150, y: 210, f: -1, wiggle: [34.5, 35] });
+  seg(35, 36, 'leap', { x0: -150, y0: 210, x1: -290, y1: 200, h: 18, f: -1 });
+  seg(36, 36.5, 'hold', { pose: 'STAND', x: -290, y: 200, f: -1, bl: 0.3 });
+  seg(36.5, 37.5, 'hold', { pose: 'SIT', x: -290, y: 200, f: -1, bl: 0.5 });
+  seg(37.5, 38, 'turn', { x: -290, y: 200, f: -1 });
+  seg(38, 39.75, 'hold', { pose: 'SIT', x: -290, y: 200, f: 1, bl: 0 });
+  seg(39.75, 41.25, 'run', { x0: -290, y0: 200, x1: 250, y1: 215, f: 1 });
+  seg(41.25, 46.75, 'hold', { pose: 'STAND', x: 250, y: 215, f: 1, bl: 0.35, swipe: [41.75, 42.75, 43.9, 45.0, 45.75, 46.6] });
+  seg(46.75, 48, 'hold', { pose: 'CROUCH', x: 250, y: 215, f: 1, wiggle: [47, 48], bl: 0.4 });
+  seg(48, 50, 'leap', { x0: 250, y0: 215, x1: 430, y1: 300, h: 44, f: 1 });
+  seg(50, 50.5, 'hold', { pose: 'STAND', x: 430, y: 300, f: 1, bl: 0.3 });
+  seg(50.5, 51, 'turn', { x: 430, y: 300, f: 1 });
+  seg(51, 52, 'hold', { pose: 'CROUCH', x: 430, y: 300, f: -1, bl: 0.5 });
+  seg(52, 55.5, 'creep', { x0: 430, y0: 300, x1: 180, y1: 260, f: -1 });
+  // the stop
+  seg(55.5, 62, 'hold', { pose: 'CROUCH', x: 180, y: 260, f: -1, wiggle: [57, 59.5], bl: 0.5 });
+  seg(62, 96, 'hold', { pose: 'SIT', x: 180, y: 260, f: -1, bl: 2, cam: [[63.5, 0], [66, 1], [96.5, 1], [97, 0]], pupilTo: 0.35 });
+  // the chase again
+  seg(96, 99, 'hold', { pose: 'CROUCH', x: 180, y: 260, f: -1, bl: 1, wiggle: [98.4, 99] });
+  seg(99, 100, 'leap', { x0: 180, y0: 260, x1: -60, y1: 250, h: 18, f: -1 });
+  seg(100, 101.5, 'hold', { pose: 'STAND', x: -60, y: 250, f: -1, bl: 0.3, cam: [[100.4, 0], [100.7, 1], [101.3, 1], [101.6, 0]] });
+  seg(101.5, 102, 'turn', { x: -60, y: 250, f: -1 });
+  seg(102, 103.5, 'run', { x0: -60, y0: 250, x1: -30, y1: 170, f: 1 });
+  seg(103.5, 107, 'creep', { x0: -30, y0: 170, x1: 0, y1: 150, f: 1 });
+  seg(107, 112, 'hold', { pose: 'CROUCH', x: 0, y: 150, f: 1, bl: 0.6, cam: [[107, 0], [108.5, 1]] });
+
+  const keyed = (keys, B) => {
+    if (!keys) return 0;
+    if (B <= keys[0][0]) return keys[0][1];
+    for (let i = 0; i + 1 < keys.length; i++) {
+      const a = keys[i], b = keys[i + 1];
+      if (B <= b[0]) return lerp(a[1], b[1], ease((B - a[0]) / (b[0] - a[0])));
+    }
+    return keys[keys.length - 1][1];
+  };
+
+  // Raw state of one segment at beat B (no blending). Returns { x, y, air, sx, pose, yawOverride }.
+  const segState = (s, B) => {
+    const u = clamp((B - s.b0) / (s.b1 - s.b0), 0, 1);
+    if (s.kind === 'hold') {
+      const pose = clonePose(POSE[s.pose]);
+      if (s.wiggle && B > s.wiggle[0] && B < s.wiggle[1]) {
+        const w = win(B, s.wiggle[0], s.wiggle[0] + 0.25, s.wiggle[1] - 0.15, s.wiggle[1]);
+        pose.hp[1] -= w * 1.6 * (0.5 + 0.5 * Math.sin(TAU * 4 * B));
+        pose.hp[0] += w * 0.9 * Math.sin(TAU * 2 * B);
+        pose.hN[1] -= w * 1.2 * Math.max(0, Math.sin(TAU * 2 * B));
+        pose.hF[1] -= w * 1.2 * Math.max(0, -Math.sin(TAU * 2 * B));
+        pose.tl[2] += w * 0.25;
+      }
+      if (s.swipe) {
+        for (const sb of s.swipe) {
+          const d = B - sb;
+          if (d > -0.3 && d < 0.35) {
+            const k = d < 0 ? ease((d + 0.3) / 0.3) : 1 - ease(d / 0.35);
+            if (s.pose === 'REAR') { pose.fN[0] += 6 * k; pose.fN[1] -= 9 * k; pose.sh[1] -= 2 * k; }
+            else { pose.fN[0] += 13 * k; pose.fN[1] -= 7 * k; pose.sh[0] += 2 * k; pose.pitch += 0.15 * k; }
+          }
+        }
+      }
+      if (s.pupilTo) pose.pupil = lerp(pose.pupil, s.pupilTo, sstep(s.b0 + 2, s.b0 + 6, B));
+      return { x: s.x, y: s.y, air: 0, sx: s.f, pose };
+    }
+    if (s.kind === 'leap') {
+      const air = s.h * 4 * u * (1 - u);
+      const x = lerp(s.x0, s.x1, ease(u * 0.15 + u * 0.85 * 1)), y = lerp(s.y0, s.y1, u);
+      const mid = POSE[s.air || 'STRETCH'];
+      let pose;
+      if (u < 0.22) pose = mixPose(POSE.CROUCH, mid, ease(u / 0.22));
+      else if (u < 0.72) pose = clonePose(mid);
+      else pose = mixPose(mid, POSE.LAND, ease((u - 0.72) / 0.28));
+      return { x: lerp(s.x0, s.x1, u), y, air, sx: s.f, pose };
+    }
+    if (s.kind === 'run') {
+      const strides = Math.max(1, Math.round((s.b1 - s.b0) * 2));
+      const ph = u * strides;
+      const g = 0.5 - 0.5 * Math.cos(TAU * ph);
+      const pose = mixPose(POSE.EXTEND, POSE.GATHER, g);
+      return { x: lerp(s.x0, s.x1, ease(u * 0.8 + 0.1) * 0 + u), y: lerp(s.y0, s.y1, u), air: 3.5 * Math.pow(Math.sin(Math.PI * ph), 2), sx: s.f, pose };
+    }
+    if (s.kind === 'creep') {
+      const steps = Math.max(2, Math.round((s.b1 - s.b0) * 2));
+      const ph = u * steps;
+      const pose = clonePose(POSE.CROUCH);
+      const a = Math.sin(Math.PI * ph);
+      pose.fN[0] += 5 * Math.max(0, Math.sin(TAU * ph / 2)) - 2; pose.fN[1] -= 2.2 * Math.max(0, Math.sin(TAU * ph / 2));
+      pose.fF[0] += 5 * Math.max(0, -Math.sin(TAU * ph / 2)) - 2; pose.fF[1] -= 2.2 * Math.max(0, -Math.sin(TAU * ph / 2));
+      pose.hN[1] -= 1.5 * Math.max(0, -Math.sin(TAU * ph / 2)); pose.hF[1] -= 1.5 * Math.max(0, Math.sin(TAU * ph / 2));
+      pose.sh[1] -= 1.2 * a; pose.hp[1] -= 0.8 * a;
+      return { x: lerp(s.x0, s.x1, u), y: lerp(s.y0, s.y1, u), air: 0, sx: s.f, pose };
+    }
+    if (s.kind === 'turn') {
+      const c = Math.cos(Math.PI * u);
+      const sx = s.f * Math.sign(c || 1) * Math.max(0.3, Math.abs(c));
+      const pose = clonePose(POSE.STAND);
+      pose.hd[1] += 1.5 * Math.sin(Math.PI * u);
+      return { x: s.x, y: s.y, air: 1.5 * Math.sin(Math.PI * u), sx, pose, turnU: u };
+    }
+    return null;
+  };
+  const segIndex = (B) => {
+    let i = 0;
+    while (i + 1 < SEG.length && SEG[i + 1].b0 <= B) i++;
+    return i;
+  };
+  const catAt = (Bin) => {
+    const B = wrapB(Bin);
+    const i = segIndex(B), s = SEG[i];
+    let st = segState(s, B);
+    if (i > 0 && s.bl > 0 && B - s.b0 < s.bl) {
+      const prev = segState(SEG[i - 1], SEG[i - 1].b1);
+      const u = ease((B - s.b0) / s.bl);
+      st = { x: lerp(prev.x, st.x, u), y: lerp(prev.y, st.y, u), air: lerp(prev.air, st.air, u), sx: st.sx, pose: mixPose(prev.pose, st.pose, u), turnU: st.turnU };
+    }
+    st.cam = keyed(s.cam, B);
+    st.seg = s;
+    return st;
+  };
+
+  // ------------------------------------------------------------------ the cat: skeleton + silhouette
+  const ik2 = (rx, ry, tx, ty, L1, L2, bend) => {
+    let dx = tx - rx, dy = ty - ry;
+    let d = Math.hypot(dx, dy);
+    const dc = clamp(d, Math.abs(L1 - L2) + 0.01, L1 + L2 - 0.01);
+    const a = Math.atan2(dy, dx);
+    const A = Math.acos(clamp((L1 * L1 + dc * dc - L2 * L2) / (2 * L1 * dc), -1, 1));
+    const ang = a + bend * A;
+    const jx = rx + L1 * Math.cos(ang), jy = ry + L1 * Math.sin(ang);
+    const ex = rx + Math.cos(a) * dc, ey = ry + Math.sin(a) * dc;
+    return [jx, jy, ex, ey];
+  };
+  const polyArea = (pts) => { let s = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; s += p[0] * q[1] - q[0] * p[1]; } return s; };
+  const addPoly = (path, pts) => {
+    if (polyArea(pts) < 0) pts = pts.slice().reverse();
+    path.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) path.lineTo(pts[i][0], pts[i][1]);
+    path.closePath();
+  };
+  const addCircle = (path, x, y, r) => { path.moveTo(x + r, y); path.arc(x, y, r, 0, TAU, false); };
+  const addEll = (path, x, y, rx, ry, rot) => { path.moveTo(x + rx * Math.cos(rot), y + rx * Math.sin(rot)); path.ellipse(x, y, rx, ry, rot, 0, TAU, false); };
+  const addCapsule = (path, x1, y1, r1, x2, y2, r2) => {
+    const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1e-6;
+    const nx = -dy / L, ny = dx / L;
+    addPoly(path, [[x1 + nx * r1, y1 + ny * r1], [x2 + nx * r2, y2 + ny * r2], [x2 - nx * r2, y2 - ny * r2], [x1 - nx * r1, y1 - ny * r1]]);
+    addCircle(path, x1, y1, r1); addCircle(path, x2, y2, r2);
+  };
+
+  // Head geometry for yaw phi (0 = forward profile, pi/2 = facing camera, pi = looking back) and pitch.
+  const headGeom = (hx, hy, phi, pitch) => {
+    const fx = Math.cos(phi), fz = Math.sin(phi);             // forward axis (x, z toward camera)
+    const lx = -Math.sin(phi), lz = Math.cos(phi);            // lateral axis (toward camera at phi 0)
+    const rot = pitch * fx;                                    // in-plane rotation for profile pitch
+    const lift = pitch * 2.6 * Math.abs(fz);                   // vertical feature shift when frontal
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    const P = (x, y) => [hx + x * cr - y * sr, hy + x * sr + y * cr + lift];
+    const eyes = [];
+    for (const side of [1, -1]) {
+      const ex = 3.4 * fx + 2.4 * side * lx, ez = 3.4 * fz + 2.4 * side * lz;
+      const nz = 0.6 * fz + 0.8 * side * lz;
+      const [x, y] = P(ex, -1.3);
+      eyes.push({ x, y, vis: clamp((nz + 0.15) / 0.5, 0, 1), squash: clamp(0.35 + 0.65 * Math.abs(nz), 0, 1), z: ez });
+    }
+    const muzzle = P(4.6 * fx, 1.5);
+    const muzzleRx = 3.3 * Math.abs(fx) + 2.8 * Math.abs(fz), muzzleRy = 2.6;
+    const ears = [];
+    for (const side of [1, -1]) {
+      const bx = -0.8 * fx + 2.9 * side * lx;
+      const base = P(bx, -3.6);
+      const tip = P(bx + 0.7 * fx + 0.5 * side * lx, -10.2);
+      const half = 2.4;
+      ears.push([[base[0] - half * cr, base[1] - half * sr], tip, [base[0] + half * cr, base[1] + half * sr]]);
+    }
+    return { eyes, muzzle, muzzleRx, muzzleRy, ears, cheek: P(0.5 * fx, 1.2), rot };
+  };
+
+  const buildCat = (st, B, gaze) => {
+    const p = st.pose;
+    const sh = p.sh, hp = p.hp, hd = p.hd;
+    const path = new Path2D();
+    // torso: circles along a sagging curve from the rump to the chest
+    const rc = [hp[0] - 1.5, hp[1] - 1.0], cc = [sh[0] + 1.5, sh[1] - 0.4];
+    const mid = [(rc[0] + cc[0]) / 2, (rc[1] + cc[1]) / 2 + 1.4];
+    for (let i = 0; i <= 12; i++) {
+      const u = i / 12, v = 1 - u;
+      const x = v * v * rc[0] + 2 * u * v * mid[0] + u * u * cc[0];
+      const y = v * v * rc[1] + 2 * u * v * mid[1] + u * u * cc[1];
+      const r = lerp(6.0, 6.6, u) - 0.4 * Math.sin(Math.PI * u);
+      addCircle(path, x, y, r);
+      const bulge = Math.sin(Math.PI * clamp((u - 0.15) / 0.75, 0, 1));
+      if (bulge > 0) addCircle(path, x, y + 1.3 * bulge, r - 1.2);
+    }
+    if (p.scap > 0.05) addCircle(path, sh[0] - 0.5, sh[1] - 1.2 - 3.0 * p.scap, 3.6);
+    // neck and head
+    const neckBase = [cc[0] + 1.8, cc[1] - 2.2];
+    addCapsule(path, neckBase[0], neckBase[1], 4.6, hd[0], hd[1], 3.9);
+    const hg = headGeom(hd[0], hd[1], gaze.yaw, gaze.pitch);
+    addCircle(path, hd[0], hd[1], 5.0);
+    addEll(path, hg.cheek[0], hg.cheek[1], 5.4, 4.3, hg.rot);
+    addEll(path, hg.muzzle[0], hg.muzzle[1], hg.muzzleRx, hg.muzzleRy, hg.rot);
+    for (const e of hg.ears) addPoly(path, e);
+    // legs (far legs first, they're the same ink)
+    const legs = {};
+    const fore = (target, off) => {
+      const root = [sh[0] + 1.2 + off, sh[1] + 2.0];
+      const [jx, jy, ex, ey] = ik2(root[0], root[1], target[0], target[1], 10.6, 10.6, 1);
+      addCapsule(path, root[0], root[1], 3.7, jx, jy, 2.5);
+      addCapsule(path, jx, jy, 2.5, ex, ey, 1.8);
+      addEll(path, ex + 1.0, ey - 0.9, 2.3, 1.5, 0);
+      return [ex, ey];
+    };
+    const hind = (target, off) => {
+      const root = [hp[0] + off, hp[1] + 1.5];
+      const hock = [target[0] - 7 * Math.sin(p.mt), target[1] - 1.0 - 7 * Math.cos(p.mt)];
+      const [kx, ky, ex, ey] = ik2(root[0], root[1], hock[0], hock[1], 10.8, 10.8, -1);
+      addCapsule(path, root[0], root[1], 5.4, kx, ky, 3.2);
+      addCapsule(path, kx, ky, 2.8, ex, ey, 1.9);
+      addCapsule(path, ex, ey, 1.9, target[0], target[1] - 0.9, 1.7);
+      addEll(path, target[0] + 1.0, target[1] - 0.9, 2.4, 1.5, 0);
+      return [target[0], target[1]];
+    };
+    legs.fF = fore(p.fF, -1.2); legs.hF = hind(p.hF, 1.2);
+    legs.fN = fore(p.fN, 0); legs.hN = hind(p.hN, 0);
+    // tail
+    let tx = rc[0] + p.tb[0], ty = rc[1] + p.tb[1], a = p.tl[0];
+    const sway = TAU * (B / 2);
+    for (let i = 0; i < 6; i++) {
+      const tw = p.tl[2] * Math.sin(sway + i * 0.9) + (i >= 4 ? 0.22 * Math.sin(TAU * B * 1.5 + i) * p.tl[2] * 2 : 0);
+      a += p.tl[1] + tw;
+      const nx = tx + 4.7 * Math.cos(a), ny = ty + 4.7 * Math.sin(a);
+      addCapsule(path, tx, ty, lerp(2.0, 1.25, i / 6), nx, ny, lerp(2.0, 1.2, (i + 1) / 6));
+      tx = nx; ty = ny;
+    }
+    // bounds (rig units) for the floor shadow
+    const xs = [rc[0] - 8, cc[0] + 8, hd[0] + 9, legs.fN[0] + 3, legs.hN[0] - 3, tx];
+    return { path, hg, x0: Math.min(...xs), x1: Math.max(...xs), center: [(rc[0] + cc[0]) / 2, (rc[1] + cc[1]) / 2] };
+  };
+
+  // ------------------------------------------------------------------ cameras
+  const CAT_SCALE = 4.6;
+  const catMatrix = (st) => {
+    const k = CAT_SCALE * fs(st.y);
+    return mul(T(st.x, st.y), mul(S(st.sx * k, k), T(0, -st.air)));
+  };
+  const viewMatrix = (v) => {
+    const c = Math.cos(v.roll), s = Math.sin(v.roll);
+    const a = v.zoom * c, b = v.zoom * s, cc = -v.zoom * s, d = v.zoom * c;
+    return [a, b, cc, d, 450 - (a * v.cx + cc * v.cy), 450 - (b * v.cx + d * v.cy)];
+  };
+  // Follow camera for the room: a lagged average of where the cat and the dot have been.
+  const followTarget = (B) => {
+    const c = catAt(B), d = dotAt(B);
+    const tx = clamp(0.58 * c.x + 0.42 * d.x - 30, -230, 330);
+    const ty = -30 + 0.32 * Math.min(0, d.y) - 0.25 * c.air * CAT_SCALE;
+    return [tx, ty];
+  };
+  const followCam = (B) => {
+    let sx = 0, sy = 0, sw = 0;
+    for (let i = 0; i < 10; i++) {
+      const w = 10 - i;
+      const [x, y] = followTarget(B - i * 0.16);
+      sx += w * x; sy += w * y; sw += w;
+    }
+    const Bw = wrapB(B);
+    const hold = 1 - sstep(5.5, 8.5, Bw) * (1 - sstep(104, 108.5, Bw));
+    // the stop: push in on the paws and the dot so the pulse can be seen
+    const stop = sstep(55, 58.5, Bw) * (1 - sstep(66, 70, Bw));
+    const fx = sx / sw - 50 * hold, fy = sy / sw + 5 * hold, fz = 1.04 + 0.1 * hold;
+    return { cx: lerp(fx, 150, stop), cy: lerp(fy, 175, stop), zoom: lerp(fz, 1.55, stop), roll: 0 };
+  };
+  const ROOMKEYS = [  // the scripted move, blended over the follow camera between B 64 and B 98
+    [70, 40, 140, 0.82, -0.06],
+    [78, -170, 300, 0.58, 0],
+    [92, -170, 300, 0.58, 0]
+  ];
+  const roomView = (B) => {
+    const w = sstep(63.5, 67, B) * (1 - sstep(92, 98, B));
+    if (w <= 0) return followCam(B);
+    const f = followCam(B);
+    let k;
+    if (B < 70) {
+      const u = ease((B - 64) / 6);
+      k = { cx: lerp(f.cx, 40, u), cy: lerp(f.cy, 140, u), zoom: lerp(1, 0.82, u), roll: lerp(0, -0.06, u) };
+    } else if (B < 78) {
+      const u = ease((B - 70) / 8);
+      k = { cx: lerp(40, -237, u), cy: lerp(140, 455, u), zoom: lerp(0.82, 0.6, u), roll: lerp(-0.06, 0, u) };
+    } else { const d = sstep(78, 92, B); k = { cx: -237 + 20 * d, cy: 455 - 12 * d, zoom: 0.6 + 0.035 * d, roll: 0 }; }
+    return { cx: lerp(f.cx, k.cx, w), cy: lerp(f.cy, k.cy, w), zoom: lerp(f.zoom, k.zoom, w), roll: lerp(0, k.roll, w) };
+  };
+  // The hand (pointer aperture at its local origin, pointer along +x): screen placement.
+  const handPlace = (B) => {
+    const inU = ease((B - 66) / 12), outU = ease((B - 92) / 6);
+    const u = inU * (1 - outU);
+    const d = sstep(78, 92, B) * (1 - outU);
+    return { x: lerp(-280, 420, u) - 10 * d, y: lerp(1400, 565, u) + 8 * d, s: 1.3 + 0.05 * d, vis: B > 65 && B < 99 };
+  };
+
+  // ------------------------------------------------------------------ layers
+  const light = mk(W, H), lctx = light.getContext('2d');
+  const rim = mk(W, H), rctx = rim.getContext('2d');
+  const handL = mk(W, H), hctx = handL.getContext('2d');
+
+  // Motes: a fixed cloud around the beam, parameterised along it (u) and across it (w).
+  const MOTES = [];
+  for (let i = 0; i < 340; i++) MOTES.push({ u: rnd(), w: (rnd() + rnd() + rnd() - 1.5) * 70, ph: rnd() * TAU, sp: 0.3 + rnd() * 0.9, sz: 0.6 + rnd() * 1.4 });
+
+  // The beam front: lit from the dot toward the hand between B 66 and B 78; afterwards fully lit.
+  const frontAt = (B) => (B < 66 ? 0 : B < 78 ? ease((B - 66) / 12) * 0.98 + 0.02 * ((B - 66) / 12) : 1);
+  const beamVis = (B) => (B < 65 ? 0 : B < 66 ? sstep(65, 66, B) : B < 98 ? 1 : 1 - sstep(98, 104, B));
+
+  // ------------------------------------------------------------------ the hand
+  // Right hand seen from behind and above (the viewer's own), holding a pen-shaped laser pointer, thumb on
+  // the button. Local units: px at scale 1, pointer aperture at (0, 0), pointer along +x, thumb on -y.
+  const HAND = (() => {
+    const sleeve = new Path2D();
+    sleeve.moveTo(-392, -40); sleeve.bezierCurveTo(-480, -58, -700, -90, -1200, -150);
+    sleeve.lineTo(-1200, 300); sleeve.bezierCurveTo(-700, 200, -480, 130, -396, 104);
+    sleeve.bezierCurveTo(-378, 60, -376, -4, -392, -40); sleeve.closePath();
+    const cuff = new Path2D();
+    cuff.moveTo(-392, -40); cuff.bezierCurveTo(-420, -46, -446, -52, -468, -56);
+    cuff.bezierCurveTo(-490, 0, -488, 80, -470, 128); cuff.bezierCurveTo(-446, 120, -420, 112, -396, 104);
+    cuff.bezierCurveTo(-378, 60, -376, -4, -392, -40); cuff.closePath();
+    const hand = new Path2D();
+    hand.moveTo(-404, -28);
+    hand.bezierCurveTo(-380, -36, -356, -44, -330, -46);          // wrist top into the thumb base
+    hand.bezierCurveTo(-300, -40, -270, -32, -244, -30);          // web of the thumb
+    hand.bezierCurveTo(-214, -28, -194, -22, -182, -14);          // index knuckle
+    hand.bezierCurveTo(-158, 0, -146, 22, -150, 42);              // index curl, the front of the fist
+    hand.bezierCurveTo(-152, 54, -160, 62, -168, 66);
+    hand.bezierCurveTo(-168, 76, -176, 84, -188, 86);             // middle finger
+    hand.bezierCurveTo(-192, 96, -204, 102, -218, 102);           // ring finger
+    hand.bezierCurveTo(-226, 110, -240, 114, -256, 112);          // little finger
+    hand.bezierCurveTo(-300, 112, -350, 104, -404, 94);           // heel of the hand
+    hand.bezierCurveTo(-414, 60, -414, 0, -404, -28);
+    hand.closePath();
+    const thumb = (lift) => {
+      const p = new Path2D();
+      const ly = -lift, lx = -lift * 0.45;
+      p.moveTo(-338, -44);
+      p.bezierCurveTo(-312, -66, -262, -66 + ly * 0.3, -218, -54 + ly * 0.6);
+      p.bezierCurveTo(-186, -46 + ly, -156 + lx, -40 + ly, -138 + lx, -30 + ly);   // over the knuckle toward the button
+      p.bezierCurveTo(-124 + lx, -22 + ly, -126 + lx, -8 + ly, -142 + lx, -6 + ly); // the tip
+      p.bezierCurveTo(-176, -6 + ly * 0.8, -214, -14 + ly * 0.5, -248, -22);
+      p.bezierCurveTo(-286, -26, -316, -28, -338, -44);
+      p.closePath();
+      return p;
+    };
+    const nail = (lift) => {
+      const p = new Path2D();
+      const ly = -lift, lx = -lift * 0.45;
+      p.moveTo(-164 + lx, -38 + ly); p.bezierCurveTo(-150 + lx, -38 + ly, -136 + lx, -32 + ly, -132 + lx, -22 + ly);
+      p.bezierCurveTo(-138 + lx, -16 + ly, -152 + lx, -18 + ly, -166 + lx, -24 + ly);
+      p.bezierCurveTo(-170 + lx, -30 + ly, -170 + lx, -36 + ly, -164 + lx, -38 + ly); p.closePath();
+      return p;
+    };
+    const pointer = new Path2D();
+    pointer.moveTo(-230, -12); pointer.lineTo(-8, -10); pointer.quadraticCurveTo(0, -10, 0, -6); pointer.lineTo(0, 6);
+    pointer.quadraticCurveTo(0, 10, -8, 10); pointer.lineTo(-230, 12); pointer.closePath();
+    const creases = [[-176, -6, -158, 16], [-166, 52, -186, 70], [-188, 76, -206, 92], [-216, 92, -236, 104]];
+    // curled fingers seen from behind: index wraps the pointer, the others stack below it
+    const fingers = [
+      { x: -170, y: 22, rx: 30, ry: 30, a: 0.25 },
+      { x: -184, y: 64, rx: 26, ry: 21, a: 0.5 },
+      { x: -204, y: 88, rx: 24, ry: 18, a: 0.6 },
+      { x: -230, y: 104, rx: 22, ry: 15, a: 0.7 }
+    ];
+    return { sleeve, cuff, hand, thumb, nail, pointer, creases, fingers };
+  })();
+  const handMatrix = (hp, aim, pulse) => mul(T(hp.x, hp.y), mul(R(aim), S(hp.s * (1 + 0.006 * pulse), hp.s * (1 + 0.006 * pulse))));
+  const drawHand = (M, lift, on, roomGlow) => {
+    const c = hctx;
+    c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, W, H);
+    setM(c, M);
+    c.fillStyle = 'rgb(16,18,28)'; c.fill(HAND.sleeve);
+    c.fillStyle = 'rgb(22,25,38)'; c.fill(HAND.cuff);
+    c.strokeStyle = 'rgba(64,74,112,0.4)'; c.lineWidth = 2.4;
+    for (let k = 0; k < 7; k++) { const x = -398 - k * 10; c.beginPath(); c.moveTo(x, -42 - k * 2); c.quadraticCurveTo(x - 16, 34, x, 106 + k * 3); c.stroke(); }
+    const pg = c.createLinearGradient(0, -11, 0, 11);
+    pg.addColorStop(0, 'rgb(60,64,74)'); pg.addColorStop(0.32, 'rgb(150,156,172)'); pg.addColorStop(0.5, 'rgb(70,74,86)'); pg.addColorStop(1, 'rgb(22,24,30)');
+    c.fillStyle = pg; c.fill(HAND.pointer);
+    c.fillStyle = 'rgba(14,14,18,0.9)'; c.fillRect(-46, -10, 3, 20); c.fillRect(-40, -10, 1.5, 20);
+    c.fillStyle = 'rgba(255,255,255,0.18)'; c.fillRect(-120, -7, 110, 1.5);
+    const skin = c.createLinearGradient(-400, -50, -160, 110);
+    skin.addColorStop(0, 'rgb(96,76,82)'); skin.addColorStop(0.55, 'rgb(64,44,46)'); skin.addColorStop(1, 'rgb(34,22,24)');
+    c.fillStyle = skin; c.fill(HAND.hand);
+    for (const f of HAND.fingers) {
+      const g = c.createRadialGradient(f.x - f.rx * 0.35, f.y - f.ry * 0.45, 2, f.x, f.y, f.rx * 1.1);
+      g.addColorStop(0, 'rgb(98,74,78)'); g.addColorStop(0.7, 'rgb(58,38,40)'); g.addColorStop(1, 'rgb(30,18,20)');
+      c.fillStyle = g; c.beginPath(); c.ellipse(f.x, f.y, f.rx, f.ry, f.a, 0, TAU); c.fill();
+      c.strokeStyle = 'rgba(10,4,6,0.55)'; c.lineWidth = 2; c.stroke();
+    }
+    const th = HAND.thumb(lift);
+    const tg = c.createLinearGradient(-330, -70, -130, -10);
+    tg.addColorStop(0, 'rgb(110,90,100)'); tg.addColorStop(1, 'rgb(92,64,62)');
+    c.fillStyle = tg; c.fill(th);
+    c.strokeStyle = 'rgba(16,8,10,0.5)'; c.lineWidth = 1.8; c.stroke(th);
+    c.fillStyle = 'rgba(200,180,184,0.6)'; c.fill(HAND.nail(lift));
+    c.strokeStyle = 'rgba(12,6,8,0.6)'; c.lineWidth = 2.6; c.lineCap = 'round';
+    for (const [x0, y0, x1, y1] of HAND.creases) { c.beginPath(); c.moveTo(x0, y0); c.quadraticCurveTo((x0 + x1) / 2 + 6, (y0 + y1) / 2 - 2, x1, y1); c.stroke(); }
+    // knuckle sheen from the cool key
+    for (const [x, y] of [[-200, -20], [-196, 14], [-206, 48], [-226, 80]]) {
+      const g = c.createRadialGradient(x, y, 0, x, y, 26);
+      g.addColorStop(0, 'rgba(150,170,230,0.2)'); g.addColorStop(1, 'rgba(150,170,230,0)');
+      c.fillStyle = g; c.fillRect(x - 30, y - 30, 60, 60);
+    }
+    // the aperture's spill on the pointer front and the thumb tip
+    if (on > 0) {
+      c.globalCompositeOperation = 'source-atop';
+      const ag = c.createRadialGradient(0, 0, 0, 0, 0, 200);
+      ag.addColorStop(0, 'rgba(255,50,36,0.6)'); ag.addColorStop(0.35, 'rgba(255,36,24,0.18)'); ag.addColorStop(1, 'rgba(255,30,20,0)');
+      c.fillStyle = ag; c.fillRect(-220, -200, 240, 400);
+      c.globalCompositeOperation = 'source-over';
+    }
+    // rims on the whole silhouette: cool from the upper left of the frame, red from the room
+    const fp = new Path2D(); for (const f of HAND.fingers) { fp.moveTo(f.x + f.rx, f.y); fp.ellipse(f.x, f.y, f.rx, f.ry, f.a, 0, TAU); }
+    const sil = [HAND.sleeve, HAND.cuff, HAND.hand, th, HAND.pointer, fp];
+    const rimH = (dx, dy, wpx, color) => {
+      rctx.setTransform(1, 0, 0, 1, 0, 0); rctx.globalCompositeOperation = 'source-over'; rctx.clearRect(0, 0, W, H);
+      setM(rctx, M); rctx.fillStyle = color; for (const q of sil) rctx.fill(q);
+      rctx.globalCompositeOperation = 'destination-out';
+      setM(rctx, mul(T(-dx * wpx, -dy * wpx), M)); rctx.fillStyle = '#000'; for (const q of sil) rctx.fill(q);
+      c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'lighter'; c.drawImage(rim, 0, 0); c.globalCompositeOperation = 'source-over';
+    };
+    rimH(-0.62, -0.78, 3.2, 'rgba(130,160,255,0.55)');
+    if (roomGlow > 0) rimH(0.8, -0.6, 2.4, `rgba(255,60,40,${0.5 * roomGlow})`);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(handL, 0, 0);
+  };
+
+  // ------------------------------------------------------------------ render
+  window.renderFrame = function (time) {
+    const t = ((time % DURATION) + DURATION) % DURATION;
+    const B = t / BEAT;
+    const pulse = pulseAt(B);
+    const on = dotOn(B) ? 1 : 0;
+    const view = roomView(B);
+    const V = viewMatrix(view);
+    const zoom = view.zoom;
+
+    // ---- state
+    const cat = catAt(B);
+    const dRaw = dotAt(B);
+    const dot = { x: dRaw.x, y: dRaw.y - 3.2 * pulse * fs(dRaw.y) };
+    const onWall = dot.y < 0;
+    // gaze: a lagged look at the dot, or at the camera when cam = 1
+    let gx = 0, gy = 0;
+    for (let i = 1; i <= 4; i++) { const d = dotAt(B - i * 0.06); gx += d.x; gy += d.y; }
+    gx /= 4; gy /= 4;
+    const CM = catMatrix(cat);
+    const hdW = apply(CM, cat.pose.hd[0], cat.pose.hd[1]);
+    const facing = Math.sign(cat.sx) || 1;
+    const dxl = (gx - hdW[0]) * facing, dyl = gy - hdW[1];
+    const behind = clamp((-dxl - 10) / 70, 0, 1);
+    let yaw = 2.55 * ease(behind);
+    let pitch = clamp(Math.atan2(dyl, Math.max(25, Math.abs(dxl))) * 0.9 + cat.pose.pitch * 0.4, -1.0, 0.75);
+    if (cat.turnU !== undefined) { const u = cat.turnU; yaw = u < 0.5 ? lerp(0, Math.PI / 2, u * 2) : lerp(Math.PI / 2, 0, (u - 0.5) * 2); }
+    yaw = lerp(yaw, Math.PI / 2 + 0.12, cat.cam);
+    pitch = lerp(pitch, -0.12, cat.cam);
+    const built = buildCat(cat, B, { yaw, pitch });
+
+    // light strength at the cat from the dot (world distance with depth weighted)
+    const cw = apply(CM, built.center[0], built.center[1]);
+    const ldx = dot.x - cw[0], ldy = (dot.y - cw[1]) * (onWall ? 1 : 1.6);
+    const catLight = on * 1 / (1 + Math.pow(Math.hypot(ldx, ldy) / 260, 2));
+
+    // ---- light map (world, through the view)
+    lctx.setTransform(1, 0, 0, 1, 0, 0);
+    lctx.globalCompositeOperation = 'source-over';
+    lctx.fillStyle = '#000'; lctx.fillRect(0, 0, W, H);
+    if (on) {
+      lctx.globalCompositeOperation = 'lighter';
+      if (!onWall) {
+        const s = fs(dot.y);
+        // floor pool (foreshortened)
+        lctx.save();
+        setM(lctx, V); lctx.beginPath(); lctx.rect(AX0, 0, AW, AH); lctx.clip();
+        setM(lctx, mul(V, mul(T(dot.x, dot.y), S(1, 0.42))));
+        const R0 = 380 * s;
+        const g = lctx.createRadialGradient(0, 0, 0, 0, 0, R0);
+        g.addColorStop(0, 'rgba(255,120,95,1)'); g.addColorStop(0.05, 'rgba(255,60,40,0.95)'); g.addColorStop(0.22, 'rgba(230,30,20,0.55)');
+        g.addColorStop(0.55, 'rgba(150,12,8,0.2)'); g.addColorStop(1, 'rgba(90,0,0,0)');
+        lctx.fillStyle = g; lctx.fillRect(-R0, -R0, 2 * R0, 2 * R0);
+        lctx.restore();
+        // wall glow: brighter when the dot is near the wall
+        lctx.save();
+        setM(lctx, V); lctx.beginPath(); lctx.rect(AX0, AY0, AW, -AY0); lctx.clip();
+        const Iw = 0.95 / (1 + dot.y / 170);
+        const Rw = 300 + 1.25 * dot.y;
+        const wg = lctx.createRadialGradient(dot.x, -0.1 * dot.y, 0, dot.x, -0.1 * dot.y, Rw);
+        wg.addColorStop(0, `rgba(255,60,42,${0.85 * Iw})`); wg.addColorStop(0.35, `rgba(210,26,18,${0.42 * Iw})`); wg.addColorStop(1, 'rgba(120,0,0,0)');
+        lctx.fillStyle = wg; lctx.fillRect(dot.x - Rw, -Rw, 2 * Rw, Rw * 1.2);
+        lctx.restore();
+      } else {
+        lctx.save();
+        setM(lctx, V);
+        const g = lctx.createRadialGradient(dot.x, dot.y, 0, dot.x, dot.y, 380);
+        g.addColorStop(0, 'rgba(255,120,95,1)'); g.addColorStop(0.04, 'rgba(255,60,40,0.95)'); g.addColorStop(0.25, 'rgba(230,30,20,0.5)'); g.addColorStop(1, 'rgba(100,0,0,0)');
+        lctx.fillStyle = g; lctx.fillRect(dot.x - 380, dot.y - 380, 760, 760);
+        lctx.beginPath(); lctx.rect(AX0, 0, AW, AH); lctx.clip();
+        setM(lctx, mul(V, mul(T(dot.x, 20), S(1, 0.36))));
+        const fI = 0.75 / (1 + -dot.y / 220);
+        const fg = lctx.createRadialGradient(0, 0, 0, 0, 0, 420);
+        fg.addColorStop(0, `rgba(230,40,28,${fI})`); fg.addColorStop(1, 'rgba(100,0,0,0)');
+        lctx.fillStyle = fg; lctx.fillRect(-420, -420, 840, 840);
+        lctx.restore();
+      }
+      // the cat's shadow: up the wall when the dot is in front of it, plus the floor wedge to the wall
+      lctx.globalCompositeOperation = 'source-over';
+      if (!onWall && dot.y - cat.y > 28) {
+        const k = clamp(dot.y / (dot.y - cat.y), 1, 6);
+        const Hm = mul(T(dot.x, dot.y), mul(S(k, k), T(-dot.x, -dot.y)));
+        lctx.save();
+        setM(lctx, V); lctx.beginPath(); lctx.rect(AX0, AY0, AW, -AY0); lctx.clip();
+        setM(lctx, mul(V, mul(Hm, CM)));
+        lctx.fillStyle = 'rgba(0,0,0,0.94)'; lctx.fill(built.path);
+        lctx.restore();
+        // floor wedge between the cat's feet and the wall base
+        const a0 = apply(CM, built.x0, 0), a1 = apply(CM, built.x1, 0);
+        const xa = Math.min(a0[0], a1[0]), xb = Math.max(a0[0], a1[0]);
+        const wa = dot.x + k * (xa - dot.x), wb = dot.x + k * (xb - dot.x);
+        lctx.save();
+        setM(lctx, V);
+        lctx.filter = `blur(${(9 * zoom).toFixed(1)}px)`;
+        lctx.fillStyle = 'rgba(0,0,0,0.6)';
+        lctx.beginPath(); lctx.moveTo(xa + 16, cat.y - 4); lctx.lineTo(xb - 16, cat.y - 4); lctx.lineTo(wb, 0); lctx.lineTo(wa, 0); lctx.closePath(); lctx.fill();
+        lctx.filter = 'none';
+        lctx.restore();
+      }
+    }
+    // ambient: a faint cool glow from the viewer's side (a screen off to the lower left)
+    lctx.globalCompositeOperation = 'lighter';
+    lctx.setTransform(1, 0, 0, 1, 0, 0);
+    const amb = lctx.createRadialGradient(-150, 1050, 100, -150, 1050, 1500);
+    amb.addColorStop(0, 'rgba(40,46,78,1)'); amb.addColorStop(1, 'rgba(10,11,18,1)');
+    lctx.fillStyle = amb; lctx.fillRect(0, 0, W, H);
+    lctx.globalCompositeOperation = 'source-over';
+
+    // ---- compose the room
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1; ctx.filter = 'none'; ctx.shadowBlur = 0;
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    setM(ctx, V);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(albedo, AX0, AY0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.drawImage(light, 0, 0);
+    ctx.globalCompositeOperation = 'lighter';
+    // glossy floor reflection of the dot (or of the lit wall spot)
+    if (on) {
+      if (!onWall) {
+        const s = fs(dot.y);
+        setM(ctx, mul(V, T(dot.x, dot.y)));
+        const rg = ctx.createLinearGradient(0, 0, 0, 80 * s);
+        rg.addColorStop(0, 'rgba(255,60,40,0.16)'); rg.addColorStop(1, 'rgba(255,40,30,0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath(); ctx.ellipse(0, 32 * s, 7 * s, 40 * s, 0, 0, TAU); ctx.fill();
+      } else {
+        setM(ctx, mul(V, T(dot.x, 0)));
+        const rg = ctx.createLinearGradient(0, 0, 0, 220);
+        rg.addColorStop(0, 'rgba(255,50,35,0.12)'); rg.addColorStop(1, 'rgba(255,40,30,0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath(); ctx.ellipse(0, 90, 26, 110, 0, 0, TAU); ctx.fill();
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    // ---- the cat
+    const M = mul(V, CM);
+    // backlit halo when the dot is behind the cat (on the wall or deeper than its feet)
+    const backlit = on && (onWall || dot.y < cat.y - 10) ? catLight : 0;
+    setM(ctx, M);
+    if (backlit > 0.02) {
+      ctx.shadowColor = `rgba(255,40,28,${clamp(backlit * 1.4, 0, 0.9)})`;
+      ctx.shadowBlur = 22 * zoom;
+    }
+    ctx.fillStyle = 'rgb(3,3,5)';
+    ctx.fill(built.path);
+    ctx.shadowBlur = 0; ctx.shadowColor = 'rgba(0,0,0,0)';
+    // rims: red from the dot, violet from the viewer's side
+    const rimPass = (dirX, dirY, width, color) => {
+      rctx.setTransform(1, 0, 0, 1, 0, 0);
+      rctx.globalCompositeOperation = 'source-over';
+      rctx.clearRect(0, 0, W, H);
+      setM(rctx, M); rctx.fillStyle = color; rctx.fill(built.path);
+      rctx.globalCompositeOperation = 'destination-out';
+      setM(rctx, mul(T(-dirX * width, -dirY * width), M)); rctx.fillStyle = '#000'; rctx.fill(built.path);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(rim, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+    };
+    const dS = apply(V, dot.x, dot.y), cS = apply(V, cw[0], cw[1]);
+    let lx = dS[0] - cS[0], ly = dS[1] - cS[1];
+    const ll = Math.hypot(lx, ly) || 1; lx /= ll; ly /= ll;
+    if (catLight > 0.03) rimPass(lx, ly, (2.2 + 3.2 * catLight) * zoom, `rgba(255,${(50 + 40 * catLight) | 0},36,${clamp(0.25 + 0.95 * catLight, 0, 1)})`);
+    rimPass(-0.55, 0.83, 1.8 * zoom, 'rgba(110,104,220,0.5)');
+
+    // eyes
+    const eyeGlow = clamp(0.38 + 0.75 * catLight, 0, 1) * (on ? 1 : 0.62);
+    for (const e of built.hg.eyes) {
+      if (e.vis <= 0.02) continue;
+      const p = apply(M, e.x, e.y);
+      const k = CAT_SCALE * fs(cat.y) * zoom;
+      const rx = 1.45 * k * e.squash, ry = 1.05 * k;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = e.vis;
+      const g = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], rx * 1.2);
+      g.addColorStop(0, `rgba(235,255,150,${eyeGlow})`); g.addColorStop(0.7, `rgba(140,215,70,${eyeGlow})`); g.addColorStop(1, `rgba(60,120,30,${eyeGlow})`);
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(p[0], p[1], rx, ry, built.hg.rot * facing, 0, TAU); ctx.fill();
+      const pw = Math.max(0.6, rx * lerp(0.18, 0.86, lerp(cat.pose.pupil, 0.42, cat.cam)));
+      ctx.fillStyle = 'rgba(2,3,2,0.95)';
+      ctx.beginPath(); ctx.ellipse(p[0] + facing * 0.2 * rx, p[1], pw, ry * 0.92, 0, 0, TAU); ctx.fill();
+      if (on && catLight > 0.05) {
+        ctx.fillStyle = `rgba(255,90,70,${clamp(catLight * 1.5, 0, 0.9)})`;
+        ctx.beginPath(); ctx.arc(p[0] + lx * rx * 0.45, p[1] + ly * ry * 0.4, Math.max(0.8, rx * 0.22), 0, TAU); ctx.fill();
+      }
+      ctx.globalCompositeOperation = 'lighter';
+      const hg = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], rx * 4.2);
+      hg.addColorStop(0, `rgba(150,255,90,${0.32 * eyeGlow})`); hg.addColorStop(1, 'rgba(150,255,90,0)');
+      ctx.fillStyle = hg; ctx.fillRect(p[0] - rx * 4.2, p[1] - rx * 4.2, rx * 8.4, rx * 8.4);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+    }
+
+    // ---- the dot
+    const hp = handPlace(B);
+    const dotS = apply(V, dot.x, dot.y);
+    if (on) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'lighter';
+      const s = (onWall ? 1 : fs(dot.y)) * zoom;
+      const ld = lastDart(B);
+      if (ld && ld.age < 0.16) {
+        const a0 = apply(V, ld.from.x, ld.from.y), a1 = dotS;
+        const al = 1 - ld.age / 0.16;
+        ctx.strokeStyle = `rgba(255,50,35,${0.55 * al})`; ctx.lineWidth = 3.2 * s; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(a0[0], a0[1]); ctx.lineTo(a1[0], a1[1]); ctx.stroke();
+        ctx.strokeStyle = `rgba(255,190,170,${0.5 * al})`; ctx.lineWidth = 1.1 * s;
+        ctx.beginPath(); ctx.moveTo(lerp(a0[0], a1[0], 0.4), lerp(a0[1], a1[1], 0.4)); ctx.lineTo(a1[0], a1[1]); ctx.stroke();
+      }
+      const beat = 1 + 0.7 * pulse;                                        // the dot swells with the heartbeat
+      const bloom = ctx.createRadialGradient(dotS[0], dotS[1], 0, dotS[0], dotS[1], 70 * s * (1 + 0.12 * pulse));
+      bloom.addColorStop(0, `rgba(255,40,30,${clamp(0.42 * beat, 0, 0.95)})`); bloom.addColorStop(0.2, `rgba(255,30,20,${0.12 * beat})`); bloom.addColorStop(1, 'rgba(255,20,10,0)');
+      ctx.fillStyle = bloom; ctx.fillRect(dotS[0] - 80 * s, dotS[1] - 80 * s, 160 * s, 160 * s);
+      const sq = onWall ? 1 : 0.62;
+      ctx.fillStyle = 'rgba(255,40,28,0.9)';
+      ctx.beginPath(); ctx.ellipse(dotS[0], dotS[1], 7.2 * s, 7.2 * s * sq, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,230,220,1)';
+      ctx.beginPath(); ctx.ellipse(dotS[0], dotS[1], 3.2 * s, 3.2 * s * sq, 0, 0, TAU); ctx.fill();
+      // speckle: a few sparks that reshuffle 20 times a second
+      const fr = Math.floor(t * 20);
+      for (let i = 0; i < 7; i++) {
+        const a = hash(fr * 13 + i) * TAU, r = (3 + hash(fr * 7 + i + 99) * 9) * s;
+        ctx.fillStyle = `rgba(255,120,100,${0.35 + 0.4 * hash(fr + i * 31)})`;
+        ctx.fillRect(dotS[0] + Math.cos(a) * r, dotS[1] + Math.sin(a) * r * sq, 1.4 * s, 1.4 * s);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
+
+    // ---- the beam, its dust, and the hand
+    const bv = beamVis(B);
+    if (hp.vis || bv > 0) {
+      // aim the pointer at the dot from wherever the hand is
+      const tipS = [hp.x, hp.y];
+      const aim = Math.atan2(dotS[1] - tipS[1], dotS[0] - tipS[0]);
+      const HM = handMatrix(hp, aim, pulse);
+      const tip = apply(HM, 0, 0);
+      if (bv > 0 && on) {
+        const f = frontAt(B);
+        // u = 0 at the dot, 1 at the tip
+        const ex = tip[0] - dotS[0], ey = tip[1] - dotS[1];
+        const L = Math.hypot(ex, ey) || 1, nx = -ey / L, ny = ex / L;
+        const fx = dotS[0] + ex * f, fy = dotS[1] + ey * f;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = `rgba(255,40,28,${0.07 * bv})`; ctx.lineWidth = 9;
+        ctx.beginPath(); ctx.moveTo(dotS[0], dotS[1]); ctx.lineTo(fx, fy); ctx.stroke();
+        ctx.strokeStyle = `rgba(255,70,50,${0.32 * bv})`; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(dotS[0], dotS[1]); ctx.lineTo(fx, fy); ctx.stroke();
+        for (const m of MOTES) {
+          const mu = clamp(m.u + 0.006 * Math.sin(m.ph + B * 0.21 * m.sp), 0, 1);
+          if (mu > f) continue;
+          const mw = m.w + 7 * Math.sin(m.ph * 1.7 + B * 0.37 * m.sp);
+          const near = lerp(0.8, 2.6, mu);
+          const lit = Math.exp(-Math.pow(mw / (13 * near), 2));
+          if (lit < 0.03) continue;
+          const tw = 0.55 + 0.45 * Math.sin(m.ph * 3 + B * 2.3 * m.sp);
+          const px = dotS[0] + ex * mu + nx * mw * near * 0.5, py = dotS[1] + ey * mu + ny * mw * near * 0.5;
+          ctx.fillStyle = `rgba(255,${(90 + 80 * lit) | 0},${(70 + 60 * lit) | 0},${0.85 * lit * tw * bv})`;
+          ctx.beginPath(); ctx.arc(px, py, m.sz * near * 0.8, 0, TAU); ctx.fill();
+        }
+        if (B < 79) {
+          const fl = ctx.createRadialGradient(fx, fy, 0, fx, fy, 40);
+          fl.addColorStop(0, 'rgba(255,170,150,0.8)'); fl.addColorStop(0.25, 'rgba(255,50,35,0.3)'); fl.addColorStop(1, 'rgba(255,30,20,0)');
+          ctx.fillStyle = fl; ctx.fillRect(fx - 40, fy - 40, 80, 80);
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      if (hp.vis) {
+        const lift = B >= 87.6 && B < 90.2 ? 14 * win(B, 87.6, 88, 89.8, 90.2) : 0;
+        drawHand(HM, lift, on, on);
+        if (on) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalCompositeOperation = 'lighter';
+          const ag = ctx.createRadialGradient(tip[0], tip[1], 0, tip[0], tip[1], 34);
+          ag.addColorStop(0, 'rgba(255,200,190,0.95)'); ag.addColorStop(0.2, 'rgba(255,50,35,0.55)'); ag.addColorStop(1, 'rgba(255,30,20,0)');
+          ctx.fillStyle = ag; ctx.fillRect(tip[0] - 34, tip[1] - 34, 68, 68);
+          ctx.globalCompositeOperation = 'source-over';
+        }
+      }
+    }
+
+    // ---- vignette
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const vg = ctx.createRadialGradient(450, 450, 300, 450, 450, 700);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.55)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+    return canvas.toDataURL('image/png');
+  };
+  window.__laser = { darts: DOT.filter(d => d[3] === 'dart').map(d => d[0]), segments: SEG.length };
+  window.ready = true;
+})();
+
+
+
+
+
+let startTime = Date.now();
+function animate() {
+  const time = (Date.now() - startTime) / 1000;
+  const loopDuration = (typeof duration === 'number' && duration > 0) ? duration : 60;
+  window.renderFrame(time % loopDuration);
+  requestAnimationFrame(animate);
+}
+animate();
+
+window.audioDuration = 60;
+
+window.ready = true;
+  </script>
+<script type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 112\\n// DURATION: 60\\n// FORM: the watch 0-2 | the chase 2-13 | the stop 13-15 | the look back 15-22.5 | the chase returns 22.5-26 | the watch again 26-28\\n// TONAL CENTER: F# aeolian (F# minor)\\n// MOTIF: C#5 E5 F#5 A5 G#5 - bar 1 four straight eighths climbing C#5 E5 F#5 A5 then G#5 held as a dotted quarter; bar 2 answers F#5 E5 C#5 as quarters\\n// HARMONIC PLAN: F#m | D | A | E - one continuous four-bar loop for all 28 cycles, gated with .mask(), seven turns landing on cycles 0 4 8 12 16 20 24\\n// GROOVE: OberheimDMX - bd on all four beats, cp on 2 and 4, hh on all sixteenths with the off-sixteenths 6 dB down, oh on the off-beat eighths; rigidly straight, no swing\\nsamples('https://strudel.b-cdn.net/tidal-drum-machines.json')\\n\\nconst kit = slow(4, \\\"\u003c[0 0 1 1] 1 1 [1 1 0 0] 0 0 [1 1 0 0]>\\\")\\nconst hats = slow(4, \\\"\u003c1 1 1 [1 1 1 0] 0 [0 0 [0 1] 1] 1>\\\")\\nconst padChord = note(\\\"\u003c[a3,c#4,e4] [f#3,a3,c#4] [c#4,e4,g4] [g#3,b3,d4]>\\\")\\nconst hook = note(\\\"\u003c[c#5 e5 f#5 a5 g#5@3 ~] [f#5@2 e5@2 c#5@2 ~@2]>\\\")\\nconst hookVar = note(\\\"\u003c[c#5 e5 f#5 a5 g#5@4] [f#5@2 e5@2 a4@2 ~@2]>\\\")\\nconst hookHigh = note(\\\"\u003c[c#6 e6 f#6 a6 g#6@3 ~] [f#6@3 ~ c#6@2 ~@2]>\\\")\\n\\n$: stack(\\n  s(\\\"bd*4\\\").bank('OberheimDMX').clip(0.8).gain(0.32).mask(kit),\\n  s(\\\"~ cp ~ cp\\\").bank('OberheimDMX').clip(0.6).gain(0.15).mask(kit),\\n  s(\\\"hh*16\\\").bank('OberheimDMX').clip(0.3).gain(\\\"\u003c0.088 0.044>*8\\\").mask(hats),\\n  s(\\\"~ oh ~ oh ~ oh ~ oh\\\").bank('OberheimDMX').clip(0.45).gain(0.1).mask(kit),\\n  s(\\\"~ ~ lt ~\\\").bank('OberheimDMX').gain(0.2).mask(slow(4, \\\"\u003c0 0 0 [1 0 0 0] 0 0 0>\\\")),\\n  s(\\\"rim ~ ~ ~\\\").bank('OberheimDMX').gain(0.09).mask(slow(4, \\\"\u003c0 0 0 0 0 [0 0 1 0] 0>\\\")),\\n  note(\\\"f#2\\\").s(\\\"sawtooth\\\").struct(\\\"x ~ ~ ~ x ~ ~ ~\\\").attack(0.01).decay(0.16).sustain(0).release(0.08).lpf(520).late(0.012).gain(slow(4, \\\"\u003c0.46 0.46 0.46 [0.46 0.46 0.46 0.64] 0.64 [0.64 0.64 0.64 0.46] 0.46>\\\")),\\n  note(\\\"f#2\\\").s(\\\"sawtooth\\\").struct(\\\"~ x ~ ~ ~ x ~ ~\\\").attack(0.01).decay(0.11).sustain(0).release(0.06).lpf(520).late(0.012).gain(slow(4, \\\"\u003c0.28 0.28 0.28 [0.28 0.28 0.28 0.38] 0.38 [0.38 0.38 0.38 0.28] 0.28>\\\"))\\n)\\n\\n$: stack(\\n  note(\\\"\u003cf#1 d1 a1 e1>\\\").struct(\\\"x*16\\\").add(note(\\\"\u003c0 12>*8\\\")).s(\\\"sawtooth\\\").clip(0.7)\\n    .attack(0.005).decay(0.12).sustain(0).release(0.05)\\n    .lpf(slow(4, \\\"\u003c[400 400 1600 1600] 1600 1600 [1600 1600 500 500] 500 [500 500 1200 1600] [1600 1600 400 400]>\\\"))\\n    .lpq(5).lpenv(1.2).lpa(0.004).lpd(0.09).late(0.01).gain(0.4)\\n    .mask(slow(4, \\\"\u003c1 1 1 [1 1 0 0] 0 [0 0 [0 1] 1] 1>\\\")),\\n  note(\\\"f#1\\\").struct(\\\"x*4\\\").s(\\\"sawtooth\\\").clip(0.8)\\n    .attack(0.01).decay(0.35).sustain(0.35).release(0.2)\\n    .lpf(500).lpq(4).late(0.01).gain(0.34)\\n    .mask(slow(4, \\\"\u003c0 0 0 [0 0 1 0] 0 0 0>\\\"))\\n)\\n\\n$: stack(padChord, padChord.add(note(0.1))).s(\\\"sawtooth\\\")\\n  .attack(0.15).decay(0.4).sustain(0.8).release(0.35).clip(1.1)\\n  .lpf(slow(4, \\\"\u003c[900 900 1400 1400] 1400 1400 [1400 1400 1200 1200] 1200 1300 [1400 1400 900 900]>\\\"))\\n  .lpq(2).room(0.2).roomsize(3).orbit(2).gain(0.1)\\n  .mask(slow(4, \\\"\u003c1 1 1 1 1 [1 1 [0 1] 1] 1>\\\"))\\n\\n$: stack(\\n  hook.s(\\\"square\\\").clip(0.8).attack(0.008).decay(0.2).sustain(0.6).release(0.12).lpf(4000)\\n    .late(0.01).gain(0.26).mask(slow(4, \\\"\u003c0 [0 0 1 1] [1 1 0 0] 0 0 0 [1 1 0 0]>\\\")),\\n  hookVar.s(\\\"square\\\").clip(0.8).attack(0.008).decay(0.2).sustain(0.6).release(0.12).lpf(4000)\\n    .late(0.01).gain(0.26).mask(slow(4, \\\"\u003c0 0 [0 0 1 1] 0 0 0 0>\\\")),\\n  hookHigh.s(\\\"sine\\\").clip(0.95).attack(0.06).decay(0.3).sustain(0.7).release(0.3)\\n    .late(0.01).gain(0.3).mask(slow(4, \\\"\u003c0 0 0 0 0 [1 1 0 0] 0>\\\")),\\n  n(\\\"0 2 4 7 9 11 14 11 9 7 4 2 4 7 9 11\\\").scale(\\\"\u003cf#4:minor d4:major a4:mixolydian e4:mixolydian>\\\")\\n    .s(\\\"square\\\").clip(0.5).attack(0.006).decay(0.08).sustain(0).release(0.05)\\n    .lpf(slow(4, \\\"\u003c2400 2400 2400 2400 [600 1200 1900 2600] 3000 2600>\\\")).lpq(3)\\n    .delay(0.3).delaytime(0.125).delayfeedback(0.25)\\n    .late(0.015).gain(0.2)\\n    .mask(slow(4, \\\"\u003c0 0 [0 0 1 1] [1 0 0 0] 1 [1 1 0 0] [1 1 0 0]>\\\"))\\n)\\n\\n$: stack(\\n  note(\\\"f#6\\\").s(\\\"sine\\\").fm(6).fmh(3).struct(\\\"~ ~ ~ x ~ ~ x ~ ~ ~ x ~ ~ ~ ~ x\\\")\\n    .attack(0.001).decay(0.06).sustain(0).release(0.03).clip(0.4).gain(0.5)\\n    .mask(slow(4, \\\"\u003c[0 0 1 1] 1 1 [1 0 0 0] 0 0 [1 1 0 0]>\\\")),\\n  note(\\\"f#6\\\").s(\\\"sine\\\").fm(6).fmh(3).struct(\\\"~ ~ ~ [~ ~ ~ x]\\\")\\n    .attack(0.001).decay(0.06).sustain(0).release(0.03).clip(0.4).gain(0.5)\\n    .mask(slow(4, \\\"\u003c[0 1 0 0] 0 0 0 0 0 0>\\\")),\\n  note(\\\"f#6\\\").s(\\\"sine\\\").fm(8).fmh(3).struct(\\\"~ ~ x ~\\\")\\n    .attack(0.001).decay(0.07).sustain(0).release(0.04).clip(0.3).gain(0.52)\\n    .mask(slow(4, \\\"\u003c0 0 0 0 0 [0 0 1 0] 0>\\\")),\\n  note(\\\"[f#6 e6 c#6 a5 f#5 c#5 ~ ~]\\\").s(\\\"sine\\\").fm(2).fmh(2)\\n    .attack(0.05).decay(0.4).sustain(0.5).release(0.25).clip(1.05)\\n    .lpf(\\\"3000 2400 1800 1300 900 600 400 400\\\").lpq(2).gain(0.12)\\n    .mask(slow(4, \\\"\u003c0 0 0 [0 1 0 0] 0 0 0>\\\"))\\n)\",\"bpm\":112,\"durationSec\":60,\"renderDurationSec\":63,\"cps\":0.4666666666666667,\"cycles\":28,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+</body>
+</html>
