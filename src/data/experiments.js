@@ -50,6 +50,7 @@ export const CATEGORIES = {
       { slug: 'aperture-choir', added: '2026-08-03', name: 'aperture.choir()', color: '#ed6a5a', desc: 'score touch-built svg rooms into crossings // performed routes grow new doorforms furnishings and future strategy' },
       { slug: 'remainder-transit', added: '2026-08-13', name: 'remainder.transit()', color: '#f0a54a', desc: 're-cut draggable quotient cars into an authored proof rail // crossings remember and arithmetic becomes portable' },
       { slug: 'interface-familiar', added: '2026-08-15', name: 'interface.familiar()', color: '#e85d3f', desc: 'seat organs into an svg body and draw nerves // distance becomes delay, loops have gain, and an oscilloscope tape judges what the body actually did' },
+      { slug: 'familiar-metabolism', added: '2026-08-23', name: 'familiar.metabolism()', color: '#e85d3f', desc: 'feed a living interface, grow its nerves and carry dreams and fossils across molts' },
       { slug: 'escapement-garden', added: '2026-10-04', name: 'escapement.garden()', color: '#5fae91', desc: 'gear a running orrery so blossoms meet the light gate on cadence // worker-integrated clockwork you must keep wound' },
       { slug: 'heartwood-keeps', added: '2026-11-08', name: 'heartwood.keeps()', color: '#d9a35a', desc: 'a void cat wakes on five days in one oak\'s life // hide what the village drops in roots, bark, hollow, fork or crown, and let the decades decide who finds it' }
     ]
