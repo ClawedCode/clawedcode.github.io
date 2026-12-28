@@ -1,0 +1,956 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>whole</title>
+<style>html,body{margin:0;padding:0;width:900px;height:900px;overflow:hidden;background:#030409}canvas{display:block;width:900px;height:900px}</style>
+
+    <style id="render-900x900-expand">
+      .max-w-xs, .max-w-sm, .max-w-md, .max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, .max-w-4xl, .max-w-5xl,
+      .cyber-panel, .glass-panel, .interactive-layer, [class*="panel"] {
+        max-width: none !important;
+        width: 100% !important;
+      }
+      html, body {
+        width: 900px;
+        height: 900px;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+    </style>
+  
+</head>
+<body>
+<canvas id="c" width="900" height="900"></canvas>
+<script>
+// DURATION: 56
+(function () {
+  'use strict';
+  // Shared timeline + gasket math for the picture (page.js) and the score (score-gen.js).
+// Pure functions only; no DOM. Inlined verbatim into both outputs by build.js.
+const TL = {
+  DURATION: 56, BPM: 60, F0: 55,
+  DRAIN: [4.0, 7.0],
+  BIRTH6: 10.0, BIRTH15: 14.0,
+  CASCADE: [16.0, 27.4],
+  ONE: 28.0,
+  PAW_IN: [32.0, 32.7], PRESS: [32.7, 33.5], LIFT: 39.0, PAW_OUT: [39.2, 40.1],
+  DELTA: 0.2,
+  ZOOM: [44.0, 49.2, 50.2, 52.2], ZMAX: 377,
+  KFULL: 760, KAUDIBLE: 363,
+  TARGET: [0.3716381, 0.5590872],
+  W: 900, CX: 450, CY: 434, R: 374
+};
+
+// The camera: an exponential dive onto TARGET and back. z = 1 is the whole gasket.
+function easeIO(u) { return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; }
+function viewAt(t) {
+  const [a, b, c, d] = TL.ZOOM;
+  let s = 0;
+  if (t >= a && t < b) s = easeIO((t - a) / (b - a));
+  else if (t >= b && t < c) s = 1;
+  else if (t >= c && t < d) s = 1 - easeIO((t - c) / (d - c));
+  const z = Math.exp(Math.log(TL.ZMAX) * s), gz = Math.pow(z, -1.5);
+  return { z, cx: TL.TARGET[0] * (1 - gz), cy: TL.TARGET[1] * (1 - gz) };
+}
+// Is any of the circle (bend k at x, y) in the frame? For the outer circle, is its ring?
+function inFrame(k, x, y, v) {
+  const sc = TL.R * v.z, rs = sc / Math.abs(k);
+  const sx = TL.CX + sc * (x - v.cx), sy = TL.CY - sc * (y - v.cy);
+  const nx = Math.max(0, -sx, sx - TL.W), ny = Math.max(0, -sy, sy - TL.W);
+  if (Math.hypot(nx, ny) > rs) return false;
+  if (k > 0) return true;
+  const fx = Math.max(sx, TL.W - sx), fy = Math.max(sy, TL.W - sy);
+  return Math.hypot(fx, fy) >= rs;
+}
+
+// Integer gasket (-1, 2, 2, 3) with stable indices. Returns typed arrays.
+// keep(k, box) decides whether a child of bend k inside the gap box is kept.
+function buildGasket(keep) {
+  const cap = 200000;
+  const K = new Float64Array(cap), X = new Float64Array(cap), Y = new Float64Array(cap);
+  const PA = new Int32Array(cap * 4);
+  let n = 0;
+  const add = (k, x, y, a, b, c, d) => {
+    K[n] = k; X[n] = x; Y[n] = y;
+    PA[n * 4] = a; PA[n * 4 + 1] = b; PA[n * 4 + 2] = c; PA[n * 4 + 3] = d;
+    return n++;
+  };
+  add(-1, 0, 0, -1, -1, -1, -1);
+  add(2, -0.5, 0, -1, -1, -1, -1);
+  add(2, 0.5, 0, -1, -1, -1, -1);
+  add(3, 0, 2 / 3, -1, -1, -1, -1);
+  add(3, 0, -2 / 3, -1, -1, -1, -1);
+  const tp = (i, j) => {
+    if (K[i] < 0 || K[j] < 0) { const m = K[i] < 0 ? j : i; const d = Math.hypot(X[m], Y[m]) || 1; return [X[m] / d, Y[m] / d]; }
+    const ri = 1 / K[i], dx = X[j] - X[i], dy = Y[j] - Y[i], d = Math.hypot(dx, dy);
+    return [X[i] + ri * dx / d, Y[i] + ri * dy / d];
+  };
+  const gapBox = (i, j, l) => {
+    const pts = [tp(i, j), tp(j, l), tp(i, l)];
+    if (K[i] < 0 || K[j] < 0 || K[l] < 0) {
+      const o = K[i] < 0 ? [j, l] : K[j] < 0 ? [i, l] : [i, j];
+      const a0 = Math.atan2(Y[o[0]], X[o[0]]);
+      let da = Math.atan2(Y[o[1]], X[o[1]]) - a0;
+      while (da > Math.PI) da -= 2 * Math.PI;
+      while (da < -Math.PI) da += 2 * Math.PI;
+      for (let s = 1; s < 16; s++) pts.push([Math.cos(a0 + da * s / 16), Math.sin(a0 + da * s / 16)]);
+    }
+    let x0 = 9, y0 = 9, x1 = -9, y1 = -9;
+    for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    return [x0, y0, x1, y1];
+  };
+  const stack = [[0, 1, 3, 2], [0, 2, 3, 1], [1, 2, 3, 0], [0, 1, 4, 2], [0, 2, 4, 1], [1, 2, 4, 0]];
+  while (stack.length) {
+    const [i, j, l, a] = stack.pop();
+    const k = 2 * (K[i] + K[j] + K[l]) - K[a];
+    if (n >= cap || !keep(k, gapBox(i, j, l))) continue;
+    const kx = 2 * (K[i] * X[i] + K[j] * X[j] + K[l] * X[l]) - K[a] * X[a];
+    const ky = 2 * (K[i] * Y[i] + K[j] * Y[j] + K[l] * Y[l]) - K[a] * Y[a];
+    const m = add(k, kx / k, ky / k, i, j, l, a);
+    stack.push([i, j, m, l], [i, l, m, j], [j, l, m, i]);
+  }
+  return { n, K: K.slice(0, n), X: X.slice(0, n), Y: Y.slice(0, n), PA: PA.slice(0, n * 4) };
+}
+
+// Root configuration with the top circle's bend set to c (O and A fixed).
+function rootConfig(c) {
+  const rc = 1 / c, xc = 3 * rc - 1, yc = Math.sqrt(Math.max(0, (1 - rc) * (1 - rc) - xc * xc));
+  const kB = 1 + c - 2 * Math.sqrt(Math.max(0, c - 2));
+  const rB = 1 / kB, xB = 3 * rB - 1, h = Math.sqrt(Math.max(0, (1 - rB) * (1 - rB) - xB * xB));
+  const e1 = Math.abs(Math.hypot(xB - xc, h - yc) - (rB + rc));
+  const e2 = Math.abs(Math.hypot(xB - xc, -h - yc) - (rB + rc));
+  const yB = e1 <= e2 ? h : -h;
+  const kD = 2 * (1 + kB) - c;
+  const xD = (2 * (-1 + kB * xB) - c * xc) / kD;
+  const yD = (2 * (kB * yB) - c * yc) / kD;
+  return [[-1, 0, 0], [2, -0.5, 0], [kB, xB, yB], [c, xc, yc], [kD, xD, yD]];
+}
+
+// Recompute bends/centres of the first m circles for top-circle bend c (same tree).
+function perturb(g, m, c, out) {
+  const r = rootConfig(c);
+  for (let i = 0; i < 5; i++) { out.K[i] = r[i][0]; out.X[i] = r[i][1]; out.Y[i] = r[i][2]; }
+  const PA = g.PA, K = out.K, X = out.X, Y = out.Y;
+  for (let q = 5; q < m; q++) {
+    const i = PA[q * 4], j = PA[q * 4 + 1], l = PA[q * 4 + 2], a = PA[q * 4 + 3];
+    const k = 2 * (K[i] + K[j] + K[l]) - K[a];
+    K[q] = k;
+    X[q] = (2 * (K[i] * X[i] + K[j] * X[j] + K[l] * X[l]) - K[a] * X[a]) / k;
+    Y[q] = (2 * (K[i] * Y[i] + K[j] * Y[j] + K[l] * Y[l]) - K[a] * Y[a]) / k;
+  }
+}
+
+function birthTime(k) {
+  if (k <= 3) return -1;
+  if (k === 6) return TL.BIRTH6;
+  if (k === 15) return TL.BIRTH15;
+  const a = TL.CASCADE[0], b = TL.CASCADE[1];
+  const u = Math.log(k / 11) / Math.log(TL.KFULL / 11);
+  return a + (b - a) * Math.pow(Math.max(0, Math.min(1, u)), 0.8);
+}
+function drainTime(k) {
+  if (k <= 3) return 1e9;
+  const a = TL.DRAIN[0], b = TL.DRAIN[1];
+  const u = Math.log(k / 6) / Math.log(TL.KFULL / 6);
+  return a + (b - a) * (1 - Math.pow(Math.max(0, Math.min(1, u)), 0.8));
+}
+function pawDelta(t) {
+  const p0 = TL.PRESS[0], p1 = TL.PRESS[1], D = TL.DELTA;
+  if (t < p0) return 0;
+  if (t < p1) { const u = (t - p0) / (p1 - p0); return D * u * u * (3 - 2 * u); }
+  if (t < TL.LIFT) return D;
+  const s = t - TL.LIFT;
+  if (s > 1.6) return 0;
+  return releaseEnv(s) * Math.cos(s * 9.5);
+}
+// the spring-back after the lift: a wobble whose size dies away, fast enough that by 1.6 s every bend is whole again
+function releaseEnv(s) { return TL.DELTA * Math.exp(-5.2 * s - 6 * s * s * s); }
+
+  const DUR = TL.DURATION;
+  const W = TL.W, CX = TL.CX, CY = TL.CY, R = TL.R;
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const FONT = '"Avenir Next", Avenir, "Helvetica Neue", Helvetica, Arial, sans-serif';
+  const MINUS = '−';
+  const GOLD = [226, 190, 118], WHITE = [255, 242, 216], TEAL = [104, 214, 204], CORAL = [255, 122, 98];
+
+  // ---------------- the gasket ----------------
+  const P = TL.TARGET, ZMAX = TL.ZMAX, KDEEP = Math.ceil(2 * R * ZMAX * 1.3);
+  const g = buildGasket((k, b) => {
+    if (k <= TL.KFULL) return true;
+    if (k > KDEEP) return false;
+    const dx = Math.max(b[0] - P[0], 0, P[0] - b[2]), dy = Math.max(b[1] - P[1], 0, P[1] - b[3]);
+    const z = Math.max(1, k / (2 * R));
+    return Math.hypot(dx, dy) <= 1.35 * 900 / k + 0.7 * Math.pow(z, -1.5);
+  });
+  const N = g.n, K0 = g.K, X0 = g.X, Y0 = g.Y;
+  const BIRTH = new Float64Array(N), DRAIN = new Float64Array(N), WAVE = new Float64Array(N);
+  const fmtInt = k => (k < 0 ? MINUS : '') + Math.abs(k).toLocaleString('en-US');
+  const LABEL = new Array(N);
+  let NFULL = 0;
+  for (let i = 0; i < N; i++) {
+    BIRTH[i] = birthTime(K0[i]); DRAIN[i] = drainTime(K0[i]);
+    WAVE[i] = TL.ONE + 0.85 * Math.min(1, Math.hypot(X0[i], Y0[i]));
+    LABEL[i] = fmtInt(K0[i]);
+    if (K0[i] <= TL.KFULL) NFULL++;
+  }
+  const birthsSorted = Array.from(BIRTH).filter((b, i) => K0[i] <= TL.KFULL && b > 0).sort((a, b) => a - b);
+  const drainSorted = Array.from(DRAIN).filter((d, i) => K0[i] <= TL.KFULL && d < 1e8).sort((a, b) => a - b);
+  const countLE = (arr, t) => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= t) lo = m + 1; else hi = m; } return lo; };
+  const findGap = (a, b, c, d) => { for (let q = 5; q < N; q++) if (g.PA[q * 4] === a && g.PA[q * 4 + 1] === b && g.PA[q * 4 + 2] === c && g.PA[q * 4 + 3] === d) return q; return -1; };
+  const SIX = findGap(0, 1, 3, 2), FIFTEEN = findGap(1, 2, 3, 0);
+  const PK = new Float64Array(N), PX = new Float64Array(N), PY = new Float64Array(N);
+  const PERT = { K: PK, X: PX, Y: PY };
+  // how far each bend moves per unit of push, and when the disagreement reaches it (outward from the pushed circle)
+  const SENS = new Float64Array(N), REACH = new Float64Array(N);
+  perturb(g, N, 3 + TL.DELTA, PERT);
+  let dmax = 0;
+  for (let i = 0; i < N; i++) {
+    SENS[i] = Math.abs(PK[i] - K0[i]) / TL.DELTA;
+    if (K0[i] <= TL.KFULL) dmax = Math.max(dmax, Math.hypot(X0[i] - X0[3], Y0[i] - Y0[3]));
+  }
+  for (let i = 0; i < N; i++) REACH[i] = TL.PRESS[0] + 0.04 + 0.8 * Math.pow(Math.min(1, Math.hypot(X0[i] - X0[3], Y0[i] - Y0[3]) / dmax), 0.85);
+
+  // ---------------- helpers ----------------
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const smooth = (a, b, v) => { const u = clamp((v - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); };
+  const mix = (c1, c2, u) => [c1[0] + (c2[0] - c1[0]) * u, c1[1] + (c2[1] - c1[1]) * u, c1[2] + (c2[2] - c1[2]) * u];
+  const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a.toFixed(3)})`;
+  const window01 = (t, a, b, f) => smooth(a, a + f, t) * (1 - smooth(b - f, b, t));
+  // 0..1: how far a circle has gone sour. The outer circle and the left 2 never move.
+  function sourAt(i, t) {
+    if (SENS[i] < 1e-9 || t < TL.PRESS[0] || t >= TL.LIFT + 1.6) return 0;
+    if (t < TL.LIFT) return clamp((t - REACH[i]) / 0.12, 0, 1);
+    const off = SENS[i] * releaseEnv(t - TL.LIFT);
+    return clamp(Math.log(off / 0.005) / Math.log(3) + 0.5, 0, 1);
+  }
+
+  // ---------------- static layers ----------------
+  const bg = document.createElement('canvas'); bg.width = bg.height = W;
+  {
+    const b = bg.getContext('2d');
+    const gr = b.createRadialGradient(CX, CY - 20, 40, CX, CY, 680);
+    gr.addColorStop(0, '#111a30'); gr.addColorStop(0.55, '#0a0f1e'); gr.addColorStop(1, '#030409');
+    b.fillStyle = gr; b.fillRect(0, 0, W, W);
+    let s = 1234567;
+    const rnd = () => ((s = (s * 1103515245 + 12345) >>> 0) / 4294967296);
+    for (let i = 0; i < 260; i++) {
+      const x = rnd() * W, y = rnd() * W, d = Math.hypot(x - CX, y - CY);
+      if (d < R + 8) continue;
+      b.fillStyle = `rgba(200,210,255,${(0.05 + rnd() * 0.18).toFixed(3)})`;
+      b.fillRect(x, y, rnd() < 0.15 ? 1.5 : 1, rnd() < 0.15 ? 1.5 : 1);
+    }
+  }
+
+  // ---------------- timeline queries ----------------
+  function visAt(i, t) {
+    const k = K0[i];
+    if (k <= 3 || t < TL.DRAIN[0]) return 1;
+    if (t < 8) return clamp((DRAIN[i] - t) / 0.35, 0, 1);
+    return clamp((t - BIRTH[i]) / 0.3, 0, 1);
+  }
+  // last tanpura pluck of a root circle (index 0..4) at or before t
+  function lastPluck(i, t) {
+    const beat = Math.floor(t + 1e-9);
+    // pattern per bar: beat0 top/bottom (alternating bars), beat1 A, beat2 B, beat3 O
+    let best = -99;
+    for (let b = beat; b > beat - 9; b--) {
+      const pos = ((b % 4) + 4) % 4, bar = Math.floor(b / 4);
+      const who = pos === 0 ? (((bar % 2) + 2) % 2 === 0 ? 3 : 4) : pos === 1 ? 1 : pos === 2 ? 2 : 0;
+      if (who === i) { best = b; break; }
+    }
+    return best;
+  }
+  function strikeAt(i, t) {
+    const k = Math.abs(K0[i]);
+    let e = 0;
+    const hit = (d, tau) => (d < 0.05 ? d / 0.05 : Math.exp(-(d - 0.05) / tau));
+    if (k <= 3) e = hit(t - lastPluck(i, t), 0.9);
+    else if (t >= BIRTH[i] && t < TL.ONE + 2) e = hit(t - BIRTH[i], 0.22 + 2.4 / Math.sqrt(k));
+    if (t >= WAVE[i] && t < WAVE[i] + 5) e = Math.max(e, 0.9 * (t - WAVE[i] < 0.12 ? (t - WAVE[i]) / 0.12 : Math.exp(-(t - WAVE[i] - 0.12) / 1.3)));
+    return e;
+  }
+  // whole-gasket glow (the cloud) and its colour
+  function cloudAt(t) {
+    const base = 0.32;
+    if (t < TL.DRAIN[0]) return base;
+    if (t < 8) return base * (1 - smooth(TL.DRAIN[0], TL.DRAIN[0] + 2.2, t));
+    if (t < TL.ONE) return 0;
+    if (t < 44) return 0.55 * smooth(TL.ONE, TL.ONE + 0.7, t);
+    if (t < 52) return 0.45;
+    return base + (0.45 - base) * (1 - smooth(52, 53.5, t));
+  }
+
+  // ---------------- text ----------------
+  const CAPS = [
+    [-1, 4.3, 'none of these numbers is a fraction', 'each is a circle’s bend: 1 ÷ its radius'],
+    [52.4, 57, 'none of these numbers is a fraction', 'each is a circle’s bend: 1 ÷ its radius'],
+    [4.6, 8.2, 'clear it back to the biggest five', 'the outer one bends the other way, so it counts ' + MINUS + '1'],
+    [8.3, 12.2, null, 'a circle in a gap = 2 × (the three around it) ' + MINUS + ' (the one across)'],
+    [12.3, 16.2, null, 'only adding, doubling and subtracting: no fraction can get in'],
+    [16.4, 23.8, 'every gap gets a circle. every new gap, another', 'struck like a drum, each one rings at its bend × 55 Hz'],
+    [24.0, 27.9, 'past bend 363 they ring above 20 kHz', 'you stop hearing them there. i don’t'],
+    [28.3, 32.4, 'every one a whole multiple of the same A', 'so all of them together ring as one note'],
+    [32.8, 39.1, null, 'push one circle off a whole number and nothing agrees'],
+    [39.6, 43.9, 'back to 3. whole again', null],
+    [44.4, 47.7, 'closer: still whole', null],
+    [47.9, 51.0, '1,227 × 55 Hz ≈ 67 kHz', 'too high even for me']
+  ];
+  function drawCaptions(t) {
+    ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    for (const [a, b, l1, l2] of CAPS) {
+      const al = window01(t, a, b, 0.35);
+      if (al <= 0) continue;
+      if (l1) { ctx.font = `500 33px ${FONT}`; ctx.fillStyle = rgba(WHITE, 0.95 * al); ctx.fillText(l1, CX, l2 ? 846 : 866); }
+      if (l2) { ctx.font = `400 23px ${FONT}`; ctx.fillStyle = rgba([186, 176, 152], 0.95 * al); ctx.fillText(l2, CX, l1 ? 882 : 880); }
+    }
+  }
+  // equation line with coloured terms
+  function drawEquation(t, parts, a, b, resultAt) {
+    const al = window01(t, a, b, 0.35);
+    if (al <= 0) return;
+    ctx.font = `500 36px ${FONT}`;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const widths = parts.map(p => ctx.measureText(p[0]).width);
+    let x = CX - widths.reduce((s, w) => s + w, 0) / 2;
+    parts.forEach((p, n) => {
+      let alpha = al;
+      if (p[2] === 'r') alpha *= smooth(resultAt - 0.15, resultAt + 0.1, t);
+      const col = p[1] === 'g' ? WHITE : p[1] === 'a' ? TEAL : p[1] === 'r' ? [255, 206, 120] : [176, 168, 148];
+      ctx.fillStyle = rgba(col, alpha);
+      ctx.fillText(p[0], x, 846);
+      x += widths[n];
+    });
+  }
+  const EQ6 = [['2 × (', 'm'], [MINUS + '1', 'g'], [' + ', 'm'], ['2', 'g'], [' + ', 'm'], ['3', 'g'], [') ' + MINUS + ' ', 'm'], ['2', 'a'], [' = ', 'm', 'r'], ['6', 'r', 'r']];
+  const EQ15 = [['2 × (', 'm'], ['2', 'g'], [' + ', 'm'], ['2', 'g'], [' + ', 'm'], ['3', 'g'], [') ' + MINUS + ' (', 'm'], [MINUS + '1', 'a'], [')', 'm'], [' = ', 'm', 'r'], ['15', 'r', 'r']];
+
+  function drawCounters(t, delta, notWhole) {
+    let shown = NFULL;
+    if (t >= TL.DRAIN[0] && t < 8) shown = NFULL - countLE(drainSorted, t);
+    else if (t >= 8 && t < TL.CASCADE[1] + 0.4) shown = 5 + countLE(birthsSorted, t);
+    const al = 1 - window01(t, 8.2, 16.2, 0.4) * 0.65;
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.font = `500 38px ${FONT}`; ctx.fillStyle = rgba(WHITE, 0.92 * al);
+    ctx.fillText(shown.toLocaleString('en-US'), 34, 64);
+    ctx.font = `400 17px ${FONT}`; ctx.fillStyle = rgba([186, 176, 152], 0.9 * al);
+    ctx.fillText('circles', 36, 88);
+    ctx.textAlign = 'right';
+    const sour = notWhole > 0;
+    ctx.font = `500 38px ${FONT}`; ctx.fillStyle = rgba(sour ? CORAL : WHITE, 0.92 * al);
+    ctx.fillText(notWhole.toLocaleString('en-US'), W - 34, 64);
+    ctx.font = `400 17px ${FONT}`; ctx.fillStyle = rgba(sour ? [230, 150, 130] : [186, 176, 152], 0.9 * al);
+    ctx.fillText('not whole', W - 36, 88);
+  }
+
+  // ---------------- the paw ----------------
+  // local frame: paw points down (+y), toe tips at y = 0, forearm runs up out of the picture
+  const TOES = [[-41, -22, 19], [-14, -12, 20], [14, -12, 20], [41, -22, 19]];
+  function palmPath(c) {
+    c.beginPath();
+    c.moveTo(-47, -760);
+    c.bezierCurveTo(-49, -420, -52, -220, -54, -140);
+    c.bezierCurveTo(-58, -96, -66, -66, -59, -18);
+    c.lineTo(59, -18);
+    c.bezierCurveTo(66, -66, 58, -96, 54, -140);
+    c.bezierCurveTo(52, -220, 49, -420, 47, -760);
+    c.closePath();
+  }
+  function toePath(c, n) { const [x, y, r] = TOES[n]; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); }
+  function drawPaw(t, tipX, tipY) {
+    const [i0, i1] = TL.PAW_IN, [o0, o1] = TL.PAW_OUT;
+    if (t < i0 || t > o1) return;
+    let lift = 0;
+    if (t < i1) lift = Math.pow(1 - (t - i0) / (i1 - i0), 3) * 700;
+    if (t >= TL.PRESS[0] && t < TL.LIFT) lift -= 10 * smooth(TL.PRESS[0], TL.PRESS[1], t);
+    if (t >= TL.LIFT) lift += 28 * smooth(TL.LIFT, TL.LIFT + 0.18, t) + 700 * Math.pow(smooth(o0, o1, t), 1.6);
+    ctx.save();
+    ctx.translate(tipX, tipY - lift); ctx.rotate(-0.2); ctx.scale(0.92, 0.92);
+    // lilac rim light: stroke every outline, then the black fills keep only the outer edge
+    ctx.shadowColor = 'rgba(185,163,255,0.65)'; ctx.shadowBlur = 18;
+    ctx.strokeStyle = 'rgba(200,182,255,0.92)'; ctx.lineWidth = 5; ctx.lineJoin = 'round';
+    palmPath(ctx); ctx.stroke();
+    for (let n = 0; n < 4; n++) { toePath(ctx, n); ctx.stroke(); }
+    ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
+    const fur = ctx.createLinearGradient(-60, 0, 60, 0);
+    fur.addColorStop(0, '#17141f'); fur.addColorStop(0.35, '#07070b'); fur.addColorStop(1, '#0c0a12');
+    ctx.fillStyle = fur;
+    palmPath(ctx); ctx.fill();
+    for (let n = 0; n < 4; n++) { toePath(ctx, n); ctx.fill(); }
+    // the clefts between toes
+    ctx.strokeStyle = 'rgba(150,132,210,0.45)'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+    for (const xx of [-27.5, 0, 27.5]) { ctx.beginPath(); ctx.moveTo(xx, -44); ctx.lineTo(xx * 1.04, xx === 0 ? -2 : -8); ctx.stroke(); }
+    ctx.restore();
+  }
+
+  // ---------------- main frame ----------------
+  const BUCKETS = 6, LEVELS = 5, SOURS = 4;
+  const paths = [];
+  function frame(t) {
+    // reset context state every frame
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    ctx.shadowBlur = 0; ctx.shadowColor = 'transparent'; ctx.filter = 'none';
+    ctx.lineCap = 'butt'; ctx.lineJoin = 'miter'; ctx.setLineDash([]);
+    ctx.drawImage(bg, 0, 0);
+
+    const delta = pawDelta(t);
+    const sourness = clamp(Math.abs(delta) / TL.DELTA, 0, 1);
+    const pushing = t >= TL.PRESS[0] && t < TL.LIFT + 1.6;
+    let K = K0, X = X0, Y = Y0;
+    if (delta !== 0) { perturb(g, N, 3 + delta, PERT); K = PK; X = PX; Y = PY; }
+    const { z, cx, cy } = viewAt(t);
+    const sc = R * z;
+    const cloud = cloudAt(t);
+    const sourCol = lv => mix(GOLD, CORAL, 0.85 * lv / (SOURS - 1));
+
+    // batch outlines and disc fills by size bucket and visibility level
+    for (let q = 0; q < BUCKETS * LEVELS * SOURS; q++) paths[q] = null;
+    const glows = [];
+    const labels = [];
+    let notWhole = 0;
+    if (pushing) for (let i = 0; i < N; i++) if (K0[i] <= TL.KFULL && sourAt(i, t) > 0.5) notWhole++;
+    for (let i = 0; i < N; i++) {
+      const k0 = K0[i];
+      if (z < 1.001 && k0 > TL.KFULL) continue;
+      const k = K[i], ak = Math.abs(k);
+      const rs = sc / ak;
+      if (rs < 0.42) continue;
+      const sx = CX + sc * (X[i] - cx), sy = CY - sc * (Y[i] - cy);
+      if (sx + rs < -4 || sx - rs > W + 4 || sy + rs < -4 || sy - rs > W + 4) continue;
+      const v = visAt(i, t);
+      if (v <= 0.004) continue;
+      const grow = 0.55 + 0.45 * Math.min(1, v * 1.2);
+      const r = i === 0 ? rs : rs * grow;
+      const b = rs >= 60 ? 0 : rs >= 20 ? 1 : rs >= 7 ? 2 : rs >= 2.5 ? 3 : rs >= 1.1 ? 4 : 5;
+      const lv = Math.min(LEVELS - 1, Math.floor(v * LEVELS));
+      const sr = pushing ? Math.round(sourAt(i, t) * (SOURS - 1)) : 0;
+      const key = (b * LEVELS + lv) * SOURS + sr;
+      let p = paths[key];
+      if (!p) p = paths[key] = new Path2D();
+      if (b < 5) { p.moveTo(sx + r, sy); p.arc(sx, sy, r, 0, 6.283185307179586); }
+      else p.rect(sx - 0.6, sy - 0.6, 1.2, 1.2);
+      const e = strikeAt(i, t) * v;
+      if (e > 0.03 && rs >= 1.1) glows.push(i, sx, sy, r, e, sr);
+      if (rs >= 10.5 && v > 0.35) labels.push(i, sx, sy, r, v, k);
+    }
+    // disc fills: faint warm glass, brighter with the cloud
+    const fillA = 0.028 + 0.11 * cloud;
+    for (let b = 0; b < 5; b++) for (let lv = 0; lv < LEVELS; lv++) for (let sr = 0; sr < SOURS; sr++) {
+      const p = paths[(b * LEVELS + lv) * SOURS + sr]; if (!p) continue;
+      const va = (lv + 1) / LEVELS;
+      ctx.fillStyle = rgba(mix(sourCol(sr), WHITE, 0.15), fillA * va * (b === 0 ? 0.6 : 1));
+      ctx.fill(p, 'evenodd');
+    }
+    // outlines
+    const LW = [1.9, 1.45, 1.1, 0.85, 0.7, 0];
+    const LA = [0.95, 0.9, 0.78, 0.62, 0.45, 0.4];
+    for (let b = 0; b < BUCKETS; b++) for (let lv = 0; lv < LEVELS; lv++) for (let sr = 0; sr < SOURS; sr++) {
+      const p = paths[(b * LEVELS + lv) * SOURS + sr]; if (!p) continue;
+      const va = (lv + 1) / LEVELS;
+      const al = LA[b] * va * (0.82 + 0.18 * cloud);
+      const col = sourCol(sr);
+      if (b === 5) { ctx.fillStyle = rgba(col, al); ctx.fill(p); continue; }
+      ctx.strokeStyle = rgba(col, al); ctx.lineWidth = LW[b]; ctx.stroke(p);
+    }
+    // struck circles: membrane glow + ripple
+    ctx.globalCompositeOperation = 'lighter';
+    for (let q = 0; q < glows.length; q += 6) {
+      const i = glows[q], sx = glows[q + 1], sy = glows[q + 2], r = glows[q + 3], e = glows[q + 4];
+      const col = mix(mix(GOLD, WHITE, 0.6), CORAL, 0.8 * glows[q + 5] / (SOURS - 1));
+      if (i === 0) {
+        ctx.strokeStyle = rgba(col, 0.5 * e); ctx.lineWidth = 3 + 5 * e;
+        ctx.beginPath(); ctx.arc(sx, sy, r, 0, 6.2832); ctx.stroke();
+        continue;
+      }
+      if (r >= 4) {
+        const gr = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+        gr.addColorStop(0, rgba(col, 0.42 * e)); gr.addColorStop(0.7, rgba(col, 0.16 * e)); gr.addColorStop(1, rgba(col, 0));
+        ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(sx, sy, r, 0, 6.2832); ctx.fill();
+      }
+      ctx.strokeStyle = rgba(col, 0.75 * e); ctx.lineWidth = r >= 20 ? 2.2 : 1.2;
+      ctx.beginPath(); ctx.arc(sx, sy, r, 0, 6.2832); ctx.stroke();
+      if (r >= 12 && e > 0.06) {
+        ctx.strokeStyle = rgba(col, 0.22 * e); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(sx, sy, r * (1 + 0.22 * (1 - e)), 0, 6.2832); ctx.stroke();
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    // rule highlights
+    const hl = (i, col, a) => { if (a <= 0) return; ctx.strokeStyle = rgba(col, a); ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(CX + sc * (X[i] - cx), CY - sc * (Y[i] - cy), sc / Math.abs(K[i]), 0, 6.2832); ctx.stroke(); };
+    const h6 = window01(t, 8.3, 12.0, 0.4), h15 = window01(t, 12.3, 16.0, 0.4);
+    const pulse = 0.75 + 0.25 * Math.cos(t * Math.PI * 2);
+    if (h6 > 0) { for (const i of [0, 1, 3]) hl(i, WHITE, 0.9 * h6 * pulse); hl(2, TEAL, 0.95 * h6); if (t > TL.BIRTH6) hl(SIX, [255, 206, 120], h6 * smooth(TL.BIRTH6, TL.BIRTH6 + 0.2, t)); }
+    if (h15 > 0) { for (const i of [1, 2, 3]) hl(i, WHITE, 0.9 * h15 * pulse); hl(0, TEAL, 0.95 * h15); if (t > TL.BIRTH15) hl(FIFTEEN, [255, 206, 120], h15 * smooth(TL.BIRTH15, TL.BIRTH15 + 0.2, t)); }
+
+    // labels
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (let q = 0; q < labels.length; q += 6) {
+      const i = labels[q], sx = labels[q + 1], sy = labels[q + 2], r = labels[q + 3], v = labels[q + 4], k = labels[q + 5];
+      let txt = LABEL[i];
+      const off = pushing && sourAt(i, t) > 0.5;
+      if (delta !== 0 && Math.abs(k - Math.round(k)) > 0.005) txt = k.toFixed(2).replace(/0$/, '');
+      else if (delta !== 0) txt = fmtInt(Math.round(k));
+      const nch = txt.length;
+      const fs = Math.min(64, r * 0.62, (1.62 * r) / (0.56 * Math.max(1, nch)));
+      if (fs < 7.5) continue;
+      const keepOut = (sy < 112 && (sx < 215 || sx > 685)) || sy > 812 ? 0.12 : 1;
+      const a = v * smooth(7.5, 11, fs) * keepOut;
+      ctx.font = `${fs > 30 ? 500 : 500} ${fs.toFixed(1)}px ${FONT}`;
+      ctx.fillStyle = rgba(off ? [255, 170, 150] : WHITE, 0.92 * a);
+      if (i === 0) {
+        ctx.font = `500 44px ${FONT}`;
+        ctx.fillText(txt, sx - (r + 34) * Math.SQRT1_2, sy - (r + 34) * Math.SQRT1_2);
+        continue;
+      }
+      ctx.fillText(txt, sx, sy + fs * 0.04);
+    }
+
+    // paw (top circle under it)
+    // toe tips press into the top circle, above its label
+    drawPaw(t, CX + sc * (X[3] - cx) + 4, CY - sc * (Y[3] - cy) - 0.5 * sc / Math.abs(K[3]));
+    if (sourness > 0.02) {
+      ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+      ctx.font = `500 36px ${FONT}`;
+      const lab = '3 → ' + (3 + delta).toFixed(2).replace(/0$/, '');
+      ctx.fillStyle = rgba([255, 190, 170], 0.95 * Math.min(1, sourness * 3));
+      ctx.fillText(lab, CX, 846);
+    }
+
+    drawEquation(t, EQ6, 8.3, 12.2, TL.BIRTH6);
+    drawEquation(t, EQ15, 12.3, 16.2, TL.BIRTH15);
+    drawCaptions(t);
+    drawCounters(t, delta, notWhole);
+  }
+
+  window.renderFrame = function (time) {
+    let t = ((time % DUR) + DUR) % DUR;
+    if (time >= DUR) t = Math.min(time - DUR, DUR);
+    if (Math.abs(time - DUR) < 1e-9) t = DUR;
+    frame(t >= DUR ? 0 : t);
+    return canvas.toDataURL('image/png');
+  };
+  window.__gasketInfo = { N, NFULL, KDEEP };
+  window.ready = true;
+})();
+
+
+
+    // Wrap initAudio to expose variables to window after creation
+    if (typeof initAudio === 'function') {
+      const _originalInitAudio = initAudio;
+      initAudio = async function() {
+        await _originalInitAudio();
+        // Expose parts/loops to window (various naming conventions)
+        // Standard *Part naming
+        if (typeof bassPart !== 'undefined') window.bassPart = bassPart;
+        if (typeof leadPart !== 'undefined') window.leadPart = leadPart;
+        if (typeof drumPart !== 'undefined') window.drumPart = drumPart;
+        if (typeof arpPart !== 'undefined') window.arpPart = arpPart;
+        if (typeof padPart !== 'undefined') window.padPart = padPart;
+        if (typeof kickPart !== 'undefined') window.kickPart = kickPart;
+        if (typeof snarePart !== 'undefined') window.snarePart = snarePart;
+        if (typeof hihatPart !== 'undefined') window.hihatPart = hihatPart;
+        if (typeof chordPart !== 'undefined') window.chordPart = chordPart;
+        if (typeof melodyPart !== 'undefined') window.melodyPart = melodyPart;
+        if (typeof synthPart !== 'undefined') window.synthPart = synthPart;
+        // Standard *Loop naming
+        if (typeof bassLoop !== 'undefined') window.bassLoop = bassLoop;
+        if (typeof drumLoop !== 'undefined') window.drumLoop = drumLoop;
+        if (typeof arpLoop !== 'undefined') window.arpLoop = arpLoop;
+        if (typeof padLoop !== 'undefined') window.padLoop = padLoop;
+        if (typeof mainLoop !== 'undefined') window.mainLoop = mainLoop;
+        // loop* naming convention (e.g., loopKick, loopBass)
+        if (typeof loopKick !== 'undefined') window.loopKick = loopKick;
+        if (typeof loopSnare !== 'undefined') window.loopSnare = loopSnare;
+        if (typeof loopBass !== 'undefined') window.loopBass = loopBass;
+        if (typeof loopPad !== 'undefined') window.loopPad = loopPad;
+        if (typeof loopArp !== 'undefined') window.loopArp = loopArp;
+        if (typeof loopArpLow !== 'undefined') window.loopArpLow = loopArpLow;
+        if (typeof loopArpHigh !== 'undefined') window.loopArpHigh = loopArpHigh;
+        if (typeof loopHihat !== 'undefined') window.loopHihat = loopHihat;
+        if (typeof loopChord !== 'undefined') window.loopChord = loopChord;
+        if (typeof loopMelody !== 'undefined') window.loopMelody = loopMelody;
+        // Expose synths
+        if (typeof bassSynth !== 'undefined') window.bassSynth = bassSynth;
+        if (typeof leadSynth !== 'undefined') window.leadSynth = leadSynth;
+        if (typeof padSynth !== 'undefined') window.padSynth = padSynth;
+        if (typeof arpSynth !== 'undefined') window.arpSynth = arpSynth;
+        if (typeof arpLowSynth !== 'undefined') window.arpLowSynth = arpLowSynth;
+        if (typeof arpHighSynth !== 'undefined') window.arpHighSynth = arpHighSynth;
+        if (typeof kickSynth !== 'undefined') window.kickSynth = kickSynth;
+        if (typeof snareSynth !== 'undefined') window.snareSynth = snareSynth;
+        if (typeof drumSynth !== 'undefined') window.drumSynth = drumSynth;
+        if (typeof hihatSynth !== 'undefined') window.hihatSynth = hihatSynth;
+        // Volume controls and master effects (critical for audio capture)
+        if (typeof vols !== 'undefined') window.vols = vols;
+        if (typeof masterFilter !== 'undefined') window.masterFilter = masterFilter;
+        if (typeof masterReverb !== 'undefined') window.masterReverb = masterReverb;
+        if (typeof masterComp !== 'undefined') window.masterComp = masterComp;
+        if (typeof masterDelay !== 'undefined') window.masterDelay = masterDelay;
+      };
+    }
+  
+</script>
+
+    <script id="html-import-audio-capture">
+      // Store duration for offline render
+      window.audioDuration = 56;
+
+      // Create initToneJsEngine wrapper for offline audio capture
+      // This initializes audio and starts all parts for offline rendering
+      // Accepts optional offlineTransport for Tone.Offline compatibility
+      window.initToneJsEngine = async function(offlineTransport) {
+        // Initialize audio — creates instruments, parts, and schedules song structure
+        // Inside Tone.Offline, Tone.Transport resolves to the offline transport,
+        // so setupSongStructure() events are correctly placed on the offline transport
+        if (typeof initAudio === 'function') {
+          await initAudio();
+        }
+
+        // Stop all parts that may have been started in initAudio
+        const partVars = ['bassPart', 'leadPart', 'drumPart', 'arpPart', 'padPart', 'kickPart', 'snarePart', 'hihatPart', 'chordPart', 'melodyPart', 'synthPart'];
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+
+        // Now start all parts at a consistent offset
+        const startOffset = 0.05; // 50ms offset for safety
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+
+        // Also start any loops (both *Loop and loop* naming conventions)
+        const loopVars = [
+          'bassLoop', 'drumLoop', 'arpLoop', 'padLoop', 'mainLoop',
+          'loopKick', 'loopSnare', 'loopBass', 'loopPad', 'loopArp',
+          'loopArpLow', 'loopArpHigh', 'loopHihat', 'loopChord', 'loopMelody'
+        ];
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+      };
+    </script>
+    <script id="auto-start-script">
+      window.addEventListener('load', async () => {
+        await new Promise(r => setTimeout(r, 500));
+        const startBtn = document.getElementById('startBtn') ||
+                        document.querySelector('.btn-start') ||
+                        document.querySelector('.btn-engage') ||
+                        document.querySelector('.cyber-btn') ||
+                        document.querySelector('button[onclick]') ||
+                        document.querySelector('button');
+        if (startBtn) {
+          console.log('🎵 Auto-starting audio...');
+          startBtn.click();
+          document.body.classList.add('auto-started');
+
+          // Wait for audio to actually start before signaling ready
+          // The click handler is async, so we need to wait for isPlaying to become true
+          await new Promise(resolve => {
+            const checkPlaying = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                resolve();
+              } else {
+                setTimeout(checkPlaying, 50);
+              }
+            };
+            // Start checking, but also set a max timeout of 3 seconds
+            const timeout = setTimeout(() => resolve(), 3000);
+            const check = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                clearTimeout(timeout);
+                resolve();
+              } else {
+                setTimeout(check, 50);
+              }
+            };
+            check();
+          });
+        }
+        
+      });
+      // DURATION: 56
+    </script>
+  
+<!--clawed-audio-->
+        <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+        <div id="audio-controls"><button id="audio-toggle">▶ Play</button></div>
+<script id="clawed-strudel-bootstrap" type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 60\\n// DURATION: 56\\n// TITLE: whole\\n// FORM: the whole chord, the drain, the rule (6 then 15), the cascade, one note, the push, whole again, the dive, the whole chord\\n// TONAL CENTER: A, the harmonic series of A1 = 55 Hz. Every pitch here is a whole multiple of 55 Hz except during the push\\n// GROOVE: a tanpura cycle on the five root circles, one pluck per beat: the top or bottom circle (bend 3, E3), the left 2 and the right 2 (A2), the outer circle (bend 1, A1)\\n// Each circle in the picture is a drum: bend k rings at k x 55 Hz. A circle rings as it is born. The whole gasket is one additive\\n// voice whose partial n is the summed size of the circles of bend n. From 32.7 s to 39 s the top circle's bend is 3.2: every\\n// circle glides to its new bend, the unisons split, and only the outer circle and the left 2 stay whole. In the dive the voice\\n// keeps only the bends still in the frame: at the bottom of the dive that is the two walls of the canyon, bends 6 and 23.\\n\\nconst GX = (() => {\\n\\n\\nconst TL = {\\n  DURATION: 56, BPM: 60, F0: 55,\\n  DRAIN: [4.0, 7.0],\\n  BIRTH6: 10.0, BIRTH15: 14.0,\\n  CASCADE: [16.0, 27.4],\\n  ONE: 28.0,\\n  PAW_IN: [32.0, 32.7], PRESS: [32.7, 33.5], LIFT: 39.0, PAW_OUT: [39.2, 40.1],\\n  DELTA: 0.2,\\n  ZOOM: [44.0, 49.2, 50.2, 52.2], ZMAX: 377,\\n  KFULL: 760, KAUDIBLE: 363,\\n  TARGET: [0.3716381, 0.5590872],\\n  W: 900, CX: 450, CY: 434, R: 374\\n};\\n\\n\\nfunction easeIO(u) { return u \u003c 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; }\\nfunction viewAt(t) {\\n  const [a, b, c, d] = TL.ZOOM;\\n  let s = 0;\\n  if (t >= a && t \u003c b) s = easeIO((t - a) / (b - a));\\n  else if (t >= b && t \u003c c) s = 1;\\n  else if (t >= c && t \u003c d) s = 1 - easeIO((t - c) / (d - c));\\n  const z = Math.exp(Math.log(TL.ZMAX) * s), gz = Math.pow(z, -1.5);\\n  return { z, cx: TL.TARGET[0] * (1 - gz), cy: TL.TARGET[1] * (1 - gz) };\\n}\\n\\nfunction inFrame(k, x, y, v) {\\n  const sc = TL.R * v.z, rs = sc / Math.abs(k);\\n  const sx = TL.CX + sc * (x - v.cx), sy = TL.CY - sc * (y - v.cy);\\n  const nx = Math.max(0, -sx, sx - TL.W), ny = Math.max(0, -sy, sy - TL.W);\\n  if (Math.hypot(nx, ny) > rs) return false;\\n  if (k > 0) return true;\\n  const fx = Math.max(sx, TL.W - sx), fy = Math.max(sy, TL.W - sy);\\n  return Math.hypot(fx, fy) >= rs;\\n}\\n\\n\\n\\nfunction buildGasket(keep) {\\n  const cap = 200000;\\n  const K = new Float64Array(cap), X = new Float64Array(cap), Y = new Float64Array(cap);\\n  const PA = new Int32Array(cap * 4);\\n  let n = 0;\\n  const add = (k, x, y, a, b, c, d) => {\\n    K[n] = k; X[n] = x; Y[n] = y;\\n    PA[n * 4] = a; PA[n * 4 + 1] = b; PA[n * 4 + 2] = c; PA[n * 4 + 3] = d;\\n    return n++;\\n  };\\n  add(-1, 0, 0, -1, -1, -1, -1);\\n  add(2, -0.5, 0, -1, -1, -1, -1);\\n  add(2, 0.5, 0, -1, -1, -1, -1);\\n  add(3, 0, 2 / 3, -1, -1, -1, -1);\\n  add(3, 0, -2 / 3, -1, -1, -1, -1);\\n  const tp = (i, j) => {\\n    if (K[i] \u003c 0 || K[j] \u003c 0) { const m = K[i] \u003c 0 ? j : i; const d = Math.hypot(X[m], Y[m]) || 1; return [X[m] / d, Y[m] / d]; }\\n    const ri = 1 / K[i], dx = X[j] - X[i], dy = Y[j] - Y[i], d = Math.hypot(dx, dy);\\n    return [X[i] + ri * dx / d, Y[i] + ri * dy / d];\\n  };\\n  const gapBox = (i, j, l) => {\\n    const pts = [tp(i, j), tp(j, l), tp(i, l)];\\n    if (K[i] \u003c 0 || K[j] \u003c 0 || K[l] \u003c 0) {\\n      const o = K[i] \u003c 0 ? [j, l] : K[j] \u003c 0 ? [i, l] : [i, j];\\n      const a0 = Math.atan2(Y[o[0]], X[o[0]]);\\n      let da = Math.atan2(Y[o[1]], X[o[1]]) - a0;\\n      while (da > Math.PI) da -= 2 * Math.PI;\\n      while (da \u003c -Math.PI) da += 2 * Math.PI;\\n      for (let s = 1; s \u003c 16; s++) pts.push([Math.cos(a0 + da * s / 16), Math.sin(a0 + da * s / 16)]);\\n    }\\n    let x0 = 9, y0 = 9, x1 = -9, y1 = -9;\\n    for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }\\n    return [x0, y0, x1, y1];\\n  };\\n  const stack = [[0, 1, 3, 2], [0, 2, 3, 1], [1, 2, 3, 0], [0, 1, 4, 2], [0, 2, 4, 1], [1, 2, 4, 0]];\\n  while (stack.length) {\\n    const [i, j, l, a] = stack.pop();\\n    const k = 2 * (K[i] + K[j] + K[l]) - K[a];\\n    if (n >= cap || !keep(k, gapBox(i, j, l))) continue;\\n    const kx = 2 * (K[i] * X[i] + K[j] * X[j] + K[l] * X[l]) - K[a] * X[a];\\n    const ky = 2 * (K[i] * Y[i] + K[j] * Y[j] + K[l] * Y[l]) - K[a] * Y[a];\\n    const m = add(k, kx / k, ky / k, i, j, l, a);\\n    stack.push([i, j, m, l], [i, l, m, j], [j, l, m, i]);\\n  }\\n  return { n, K: K.slice(0, n), X: X.slice(0, n), Y: Y.slice(0, n), PA: PA.slice(0, n * 4) };\\n}\\n\\n\\nfunction rootConfig(c) {\\n  const rc = 1 / c, xc = 3 * rc - 1, yc = Math.sqrt(Math.max(0, (1 - rc) * (1 - rc) - xc * xc));\\n  const kB = 1 + c - 2 * Math.sqrt(Math.max(0, c - 2));\\n  const rB = 1 / kB, xB = 3 * rB - 1, h = Math.sqrt(Math.max(0, (1 - rB) * (1 - rB) - xB * xB));\\n  const e1 = Math.abs(Math.hypot(xB - xc, h - yc) - (rB + rc));\\n  const e2 = Math.abs(Math.hypot(xB - xc, -h - yc) - (rB + rc));\\n  const yB = e1 \u003c= e2 ? h : -h;\\n  const kD = 2 * (1 + kB) - c;\\n  const xD = (2 * (-1 + kB * xB) - c * xc) / kD;\\n  const yD = (2 * (kB * yB) - c * yc) / kD;\\n  return [[-1, 0, 0], [2, -0.5, 0], [kB, xB, yB], [c, xc, yc], [kD, xD, yD]];\\n}\\n\\n\\nfunction perturb(g, m, c, out) {\\n  const r = rootConfig(c);\\n  for (let i = 0; i \u003c 5; i++) { out.K[i] = r[i][0]; out.X[i] = r[i][1]; out.Y[i] = r[i][2]; }\\n  const PA = g.PA, K = out.K, X = out.X, Y = out.Y;\\n  for (let q = 5; q \u003c m; q++) {\\n    const i = PA[q * 4], j = PA[q * 4 + 1], l = PA[q * 4 + 2], a = PA[q * 4 + 3];\\n    const k = 2 * (K[i] + K[j] + K[l]) - K[a];\\n    K[q] = k;\\n    X[q] = (2 * (K[i] * X[i] + K[j] * X[j] + K[l] * X[l]) - K[a] * X[a]) / k;\\n    Y[q] = (2 * (K[i] * Y[i] + K[j] * Y[j] + K[l] * Y[l]) - K[a] * Y[a]) / k;\\n  }\\n}\\n\\nfunction birthTime(k) {\\n  if (k \u003c= 3) return -1;\\n  if (k === 6) return TL.BIRTH6;\\n  if (k === 15) return TL.BIRTH15;\\n  const a = TL.CASCADE[0], b = TL.CASCADE[1];\\n  const u = Math.log(k / 11) / Math.log(TL.KFULL / 11);\\n  return a + (b - a) * Math.pow(Math.max(0, Math.min(1, u)), 0.8);\\n}\\nfunction drainTime(k) {\\n  if (k \u003c= 3) return 1e9;\\n  const a = TL.DRAIN[0], b = TL.DRAIN[1];\\n  const u = Math.log(k / 6) / Math.log(TL.KFULL / 6);\\n  return a + (b - a) * (1 - Math.pow(Math.max(0, Math.min(1, u)), 0.8));\\n}\\nfunction pawDelta(t) {\\n  const p0 = TL.PRESS[0], p1 = TL.PRESS[1], D = TL.DELTA;\\n  if (t \u003c p0) return 0;\\n  if (t \u003c p1) { const u = (t - p0) / (p1 - p0); return D * u * u * (3 - 2 * u); }\\n  if (t \u003c TL.LIFT) return D;\\n  const s = t - TL.LIFT;\\n  if (s > 1.6) return 0;\\n  return releaseEnv(s) * Math.cos(s * 9.5);\\n}\\n\\nfunction releaseEnv(s) { return TL.DELTA * Math.exp(-5.2 * s - 6 * s * s * s); }\\n\\n  return { TL, buildGasket, perturb, birthTime, drainTime, pawDelta, viewAt, inFrame };\\n})();\\n\\nconst T = GX.TL, F0 = T.F0, SPAN = T.DURATION, CYC = SPAN * T.BPM / 240;\\nconst at = (sec, dur, v) => pure(v).compress(sec / SPAN, Math.min(SPAN, sec + dur) / SPAN).slow(CYC);\\nconst G = GX.buildGasket(k => k \u003c= T.KFULL);\\nconst MULT = {};\\nfor (let i = 0; i \u003c G.n; i++) MULT[Math.abs(G.K[i])] = (MULT[Math.abs(G.K[i])] || 0) + 1;\\nconst SOUR = { K: new Float64Array(G.n), X: new Float64Array(G.n), Y: new Float64Array(G.n) };\\nGX.perturb(G, G.n, 3 + T.DELTA, SOUR);\\nconst NOW = { K: new Float64Array(5), X: new Float64Array(5), Y: new Float64Array(5) };\\nconst st = (n) => 12 * Math.log2(n);\\n\\n// ---- the tanpura: the root circles, one pluck per beat, softer while the camera is deep ----\\nconst TANP = Array.from({ length: 24 }, (_, i) => Math.pow(i + 1, -0.9) * (1 + 1.3 * Math.exp(-Math.pow((i - 9) / 4, 2))));\\nconst tanpura = [];\\nfor (let b = 0; b \u003c SPAN; b++) {\\n  const pos = b % 4, bar = Math.floor(b / 4);\\n  const who = pos === 0 ? (bar % 2 === 0 ? 3 : 4) : pos === 1 ? 1 : pos === 2 ? 2 : 0;\\n  const depth = Math.log(GX.viewAt(b).z) / Math.log(T.ZMAX);\\n  GX.perturb(G, 5, 3 + GX.pawDelta(b), NOW);\\n  const k = Math.abs(NOW.K[who]);\\n  const tail = Math.min(2.8, SPAN - 0.15 - b);\\n  tanpura.push(at(b, tail, {\\n    s: 'user', partials: TANP, freq: k * F0,\\n    attack: 0.006, decay: tail * 0.9, sustain: 0, release: 0.08,\\n    gain: (who === 0 ? 0.3 : who \u003c= 2 ? 0.25 : 0.21) * (1 - 0.45 * depth),\\n    cutoff: 3400, pan: who === 1 ? 0.38 : who === 2 ? 0.62 : 0.5,\\n    room: 0.22, roomsize: 3, orbit: 1\\n  }));\\n}\\n\\n// ---- births: each new bend rings once, in the order the picture draws them, up to the edge of hearing (bend 363) ----\\nconst chimes = [];\\nconst bends = Object.keys(MULT).map(Number).filter(k => k >= 6 && k \u003c= T.KAUDIBLE).sort((a, b) => a - b);\\nfor (const k of bends) {\\n  const t0 = GX.birthTime(k), m = MULT[k];\\n  const ring = 0.3 + 2.4 / Math.sqrt(k);\\n  const loud = k === 6 || k === 15 ? 1.5 : 1;\\n  chimes.push(at(t0, ring + 0.05, {\\n    s: 'user', partials: [1, 0.16, 0.05], freq: k * F0,\\n    attack: 0.003, decay: ring, sustain: 0, release: 0.15,\\n    penv: 0.35, pattack: 0.001, pdecay: 0.05, psustain: 0, prelease: 0.001,\\n    gain: loud * 0.15 * Math.pow(m / 4, 0.3) * Math.pow(k / 6, -0.28) / (1 + Math.pow(k * F0 / 9000, 2)),\\n    pan: 0.5 + 0.28 * Math.sin(1.7 * k), room: 0.4, roomsize: 4, orbit: 2\\n  }));\\n}\\n\\n// ---- the whole gasket as one voice: partial n = the circles of bend n ----\\nconst NP = 160;\\nconst partialsOf = (count) => { const p = new Array(NP).fill(0); for (let n = 1; n \u003c= NP; n++) if (count[n]) p[n - 1] = count[n] * Math.pow(n, -1.5) * Math.min(1, Math.sqrt(n / 4)); return p; };\\n// a periodic wave is scaled to peak 1, so a thinner set needs its level restored by hand\\nconst peakOf = (p) => {\\n  let best = 0;\\n  for (let s = 0; s \u003c 2048; s++) {\\n    const th = (s + 0.5) * Math.PI / 2048; let v = 0;\\n    for (let n = 0; n \u003c NP; n++) if (p[n]) v += p[n] * Math.sin((n + 1) * th);\\n    best = Math.max(best, Math.abs(v));\\n  }\\n  return best;\\n};\\nconst FULL = partialsOf(MULT), FULLPEAK = peakOf(FULL);\\nconst CG = 0.24;\\nconst cloud = (sec, dur, partials, extra) => at(sec, dur, Object.assign({\\n  s: 'user', partials, freq: F0, attack: 0.5, decay: 0.01, sustain: 1, release: 0.5,\\n  gain: CG * peakOf(partials) / FULLPEAK, cutoff: 5200, orbit: 3, room: 0.12, roomsize: 2\\n}, extra || {}));\\nconst swell = [cloud(0, 4.1, FULL, { attack: 0.35 })];\\n// the drain: the smallest circles go first, so the top partials go first\\nfor (let s = 0; s \u003c 6; s++) {\\n  const t0 = T.DRAIN[0] + s * 0.5;\\n  const left = {};\\n  for (const k of Object.keys(MULT).map(Number)) if (GX.drainTime(k) > t0 + 0.5) left[k] = MULT[k];\\n  swell.push(cloud(t0, 0.6, partialsOf(left), { attack: 0.12, release: 0.3 }));\\n}\\nswell.push(cloud(T.ONE, 3.6, FULL, { attack: 0.004, decay: 3.4, sustain: 0, release: 0.2, gain: CG * 0.75 }));\\nswell.push(cloud(T.ONE, T.PRESS[0] + 0.15 - T.ONE, FULL, { attack: 0.9, release: 0.35 }));\\n// the push: every circle up to bend 60 as its own sine, gliding to its sour bend, then back\\nconst glide = [];\\nfor (let i = 0; i \u003c G.n; i++) {\\n  const k = Math.abs(G.K[i]);\\n  if (k > 60) continue;\\n  const ks = Math.abs(SOUR.K[i]);\\n  const w = Math.pow(k, -1.5) * 0.11;\\n  glide.push(at(T.PRESS[0], T.LIFT + 0.06 - T.PRESS[0], {\\n    s: 'sine', freq: ks * F0, penv: st(k / ks), pattack: 0.001, pdecay: T.PRESS[1] - T.PRESS[0], psustain: 0, prelease: 0.001,\\n    attack: 0.25, decay: 0.01, sustain: 1, release: 0.25, gain: w, orbit: 3, room: 0.12, roomsize: 2\\n  }));\\n  glide.push(at(T.LIFT, 1.6, {\\n    s: 'sine', freq: k * F0, penv: st(ks / k), pattack: 0.001, pdecay: 0.45, psustain: 0, prelease: 0.001,\\n    attack: 0.06, decay: 0.01, sustain: 1, release: 0.6, gain: w, orbit: 3, room: 0.12, roomsize: 2\\n  }));\\n}\\n// whole again, the dive and the return: one sine per bend, sounding while any circle of that bend is in the frame\\nconst AUD = [];\\nfor (let i = 0; i \u003c G.n; i++) if (Math.abs(G.K[i]) \u003c= NP) AUD.push(i);\\nconst times = [];\\nfor (let t = T.ZOOM[0]; t \u003c= T.ZOOM[3] + 1e-9; t += 0.02) times.push(t);\\nconst seenAt = times.map(t => {\\n  const v = GX.viewAt(t), seen = {};\\n  for (const i of AUD) if (GX.inFrame(G.K[i], G.X[i], G.Y[i], v)) seen[Math.abs(G.K[i])] = 1;\\n  return seen;\\n});\\nconst lowpass = f => 1 / Math.sqrt(1 + Math.pow(f / 5200, 4));\\nconst parts = [];\\nconst T0 = T.LIFT + 1.1, T1 = SPAN - 0.75;\\nfor (let n = 1; n \u003c= NP; n++) {\\n  if (!FULL[n - 1]) continue;\\n  const gain = CG * FULL[n - 1] / FULLPEAK * lowpass(n * F0);\\n  const tone = (sec, dur, attack, release) => parts.push(at(sec, dur, {\\n    s: 'sine', freq: n * F0, attack, decay: 0.01, sustain: 1, release, gain, orbit: 3, room: 0.12, roomsize: 2\\n  }));\\n  const gone = times.findIndex(tt => tt \u003c T.ZOOM[2] && !seenAt[times.indexOf(tt)][n]);\\n  if (gone \u003c 0) { tone(T0, T1 - T0, 0.8, 0.6); continue; }\\n  let back = times.length - 1;\\n  while (back > 0 && seenAt[back][n]) back--;\\n  tone(T0, times[gone] - T0, 0.8, 0.3);\\n  tone(times[back] + 0.02, T1 - times[back] - 0.02, 0.25, 0.6);\\n}\\n\\n$: stack(...tanpura)\\n$: stack(...chimes)\\n$: stack(...swell, ...glide, ...parts)\\n\",\"bpm\":60,\"durationSec\":56,\"renderDurationSec\":56,\"cps\":0.25,\"cycles\":14,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script><!--/clawed-audio--><script id="live-loop">
+(() => {
+  const start = performance.now()
+  const tick = async () => {
+    const seconds = window.__strudelVizTime?.() ?? (performance.now() - start) / 1000
+    await window.renderFrame(seconds % (window.audioDuration || 60))
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+})()
+</script>
+</body>
+</html>

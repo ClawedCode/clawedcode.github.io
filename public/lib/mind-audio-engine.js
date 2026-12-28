@@ -126,13 +126,15 @@
             Math.random() > 0.3 ? Math.floor(Math.random() * 3) : -1
           );
 
-        case 'euclidean_8_5':
+        case 'euclidean_8_5': {
           const e85 = euclidean(8, 5);
           return e85.map((hit, i) => hit ? i % 3 : -1);
+        }
 
-        case 'euclidean_16_9':
+        case 'euclidean_16_9': {
           const e169 = euclidean(16, 9);
           return e169.map((hit, i) => hit ? i % 3 : -1);
+        }
 
         default:
           return [0, 1, 2, 1, 0, 1, 2, 1];
@@ -157,10 +159,6 @@
         return (degree) => (semis[key] + degree) % 12;
       }
     };
-
-    const key = recipe.global.key || "F";
-    const scale = recipe.global.scale || "natural_minor";
-    const noteNum = Scale.notes(key);
 
     const romanToDegree = {
       "i": 0, "ii": 2, "III": 3, "iv": 5, "v": 7, "VI": 8, "VII": 10,
@@ -378,7 +376,7 @@
       }
     }
 
-    function duck(time) {
+    function duck() {
       return;
     }
 
@@ -386,8 +384,6 @@
       const chordRoot = chordRootMIDIs[barIdx % chordRootMIDIs.length];
       return buildTriad(chordRoot);
     }
-
-    const totalBars = recipe.sections.reduce((sum, s) => sum + s.bars, 0);
 
     const sectionTiming = {};
     let currentBar = 0;

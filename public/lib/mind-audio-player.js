@@ -2,7 +2,6 @@
 // This script handles both Tone.js and Web Audio API playback with autoplay support
 
 let audioCtx = null;
-let audioNodes = null;
 let isPlaying = false;
 let vocalAudioElement = null;
 
@@ -77,17 +76,16 @@ function initVocals() {
   }
 }
 
-function scheduleWebSpeechVocals(bpm) {
+function scheduleWebSpeechVocals() {
   if (!window.vocalLyrics) return;
 
   // Tone.js mode (modern)
   if (typeof Tone !== 'undefined' && Tone.Transport) {
-    const barDuration = (60 / bpm) * 4; // Duration of one bar in seconds
 
     window.vocalLyrics.forEach(lyric => {
       const startTime = `${lyric.bar}:0:0`; // Bar:Beat:Sixteenth
 
-      const scheduledEvent = Tone.Transport.schedule((time) => {
+      const scheduledEvent = Tone.Transport.schedule(() => {
         speakPhrase(lyric.text);
       }, startTime);
 
@@ -144,25 +142,6 @@ function speakPhrase(text) {
   speechSynthesis.speak(utterance);
 }
 
-function cancelWebSpeechVocals() {
-  // Cancel all scheduled events (Tone.js or setTimeout)
-  scheduledVocalEvents.forEach(eventId => {
-    if (typeof Tone !== 'undefined' && Tone.Transport) {
-      // Tone.js mode
-      Tone.Transport.clear(eventId);
-    } else {
-      // Web Audio API mode (setTimeout)
-      clearTimeout(eventId);
-    }
-  });
-  scheduledVocalEvents = [];
-
-  // Cancel any currently speaking utterances
-  speechSynthesis.cancel();
-
-  console.log('🔇 Web Speech vocals cancelled');
-}
-
 if (hasVocalsMode()) {
   initVocals();
 }
@@ -196,7 +175,7 @@ document.getElementById('audio-toggle').addEventListener('click', async () => {
           scheduleWebSpeechVocals(bpm);
         } else if (vocalAudioElement) {
           // Legacy method: Play vocals.wav
-          vocalAudioElement.play().catch(e => {
+          vocalAudioElement.play().catch(() => {
             console.log('⚠️ Autoplay blocked, waiting for user interaction');
           });
         }
@@ -320,7 +299,7 @@ document.getElementById('audio-toggle').addEventListener('click', async () => {
       // Start audio and loop based on duration
       const duration = window.audioDuration || 60;
       function startAudio() {
-        audioNodes = window.generateAudio(audioCtx);
+        window.generateAudio(audioCtx);
       }
       startAudio();
 
@@ -340,7 +319,7 @@ document.getElementById('audio-toggle').addEventListener('click', async () => {
       }, loopMs);
 
       if (vocalAudioElement) {
-        vocalAudioElement.play().catch(e => {
+        vocalAudioElement.play().catch(() => {
           console.log('⚠️ Autoplay blocked, waiting for user interaction');
         });
       }
@@ -357,8 +336,6 @@ if (urlParams.get('autoplay') === 'true') {
   setTimeout(async () => {
     const button = document.getElementById('audio-toggle');
     if (button && !isPlaying) {
-      // Store original click handler behavior
-      const originalIsPlaying = isPlaying;
       button.click();
 
       // Check if autoplay actually worked by waiting a bit
@@ -402,7 +379,7 @@ window.addEventListener('message', (event) => {
     const targetVolume = type === 'mute-instrument' ? -60 : 0; // -60dB = silent, 0dB = original
 
     // Find matching instruments by type name (e.g., "MembraneSynth")
-    Object.entries(window.toneJsInstruments).forEach(([name, instrument]) => {
+    Object.entries(window.toneJsInstruments).forEach(([, instrument]) => {
       if (instrument && instrument.name && instrument.name.includes(instrumentType)) {
         if (instrument.volume && instrument.volume.value !== undefined) {
           instrument.volume.value = targetVolume;
@@ -416,7 +393,7 @@ window.addEventListener('message', (event) => {
     const wetValue = type === 'mute-effect' ? 0 : 1; // 0 = dry (no effect), 1 = wet (full effect)
 
     // Search through all instruments and their connected effects
-    Object.entries(window.toneJsInstruments).forEach(([name, instrument]) => {
+    Object.entries(window.toneJsInstruments).forEach(([, instrument]) => {
       if (instrument && instrument._effects) {
         instrument._effects.forEach(effect => {
           if (effect && effect.name && effect.name.includes(effectType)) {
