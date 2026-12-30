@@ -57,13 +57,15 @@ const ClothWeave = ({ category, experiment }) => {
 
     const points = []
     const sticks = []
-    const offsetX = dimensions.centerX - (COLS * SPACING) / 2
+    // A sheet wider than the screen would be crushed against its edges.
+    const spacing = Math.min(SPACING, (dimensions.width - 40) / COLS)
+    const offsetX = dimensions.centerX - (COLS * spacing) / 2
     const offsetY = 60
 
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
-        const px = offsetX + x * SPACING
-        const py = offsetY + y * SPACING
+        const px = offsetX + x * spacing
+        const py = offsetY + y * spacing
         const pinned = y === 0 && x % 4 === 0
         points.push(new Point(px, py, pinned))
       }
@@ -73,10 +75,10 @@ const ClothWeave = ({ category, experiment }) => {
       for (let x = 0; x < COLS; x++) {
         const i = y * COLS + x
         if (x < COLS - 1) {
-          sticks.push(new Stick(points[i], points[i + 1], SPACING))
+          sticks.push(new Stick(points[i], points[i + 1], spacing))
         }
         if (y < ROWS - 1) {
-          sticks.push(new Stick(points[i], points[i + COLS], SPACING))
+          sticks.push(new Stick(points[i], points[i + COLS], spacing))
         }
       }
     }
@@ -171,7 +173,8 @@ const ClothWeave = ({ category, experiment }) => {
           tornRef.current++
           continue
         }
-        const diff = (s.length - dist) / dist * 0.5
+        // Two points on one spot have no direction to push apart in.
+        const diff = (s.length - dist) / (dist || 1) * 0.5
         const ox = dx * diff
         const oy = dy * diff
         if (!s.p0.pinned) { s.p0.x -= ox; s.p0.y -= oy }
