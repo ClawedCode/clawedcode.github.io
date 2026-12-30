@@ -93,7 +93,7 @@ const drawCurve = (ctx, curve) => {
  */
 const NetworkResonance = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: point => handleCanvasPress(point) })
   const hasInitialized = useRef(false)
 
   const [cascadeEnabled, setCascadeEnabled] = useState(false)
@@ -321,42 +321,12 @@ const NetworkResonance = ({ category, experiment }) => {
   }, [])
 
   // Click handler - spawn node or trigger signal
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleClick = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const y = e.clientY - rect.top
-
-      const node = createNode(x, y)
-      formConnections()
-      logEvent(`node ${node.id} spawned - topology evolving`)
-      updateMessage('∴ new node manifests - network reorganizes ∴')
-    }
-
-    const handleTouch = (e) => {
-      e.preventDefault()
-      const rect = canvas.getBoundingClientRect()
-      const touch = e.touches[0]
-      const x = touch.clientX - rect.left
-      const y = touch.clientY - rect.top
-
-      const node = createNode(x, y)
-      formConnections()
-      logEvent(`node ${node.id} spawned - topology evolving`)
-      updateMessage('∴ new node manifests - network reorganizes ∴')
-    }
-
-    canvas.addEventListener('click', handleClick)
-    canvas.addEventListener('touchstart', handleTouch)
-
-    return () => {
-      canvas.removeEventListener('click', handleClick)
-      canvas.removeEventListener('touchstart', handleTouch)
-    }
-  }, [canvasRef, createNode, formConnections, logEvent, updateMessage])
+  const handleCanvasPress = useCallback(({ x, y }) => {
+    const node = createNode(x, y)
+    formConnections()
+    logEvent(`node ${node.id} spawned - topology evolving`)
+    updateMessage('∴ new node manifests - network reorganizes ∴')
+  }, [createNode, formConnections, logEvent, updateMessage])
 
   // Update nodes
   const updateNodes = useCallback(() => {

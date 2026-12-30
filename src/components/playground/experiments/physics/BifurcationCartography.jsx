@@ -42,7 +42,13 @@ const INITIALS = [0.1, 0.25, 0.5, 0.75, 0.9]
 
 const BifurcationCartography = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, {
+    onPress: ({ x, y }) => {
+      dragStartRef.current = { x, y }
+      isDraggingRef.current = true
+    },
+    onRelease: point => zoomToSelection(point)
+  })
 
   const [mode, setMode] = useState('logistic')
   const [showCobweb, setShowCobweb] = useState(true)
@@ -391,54 +397,34 @@ const BifurcationCartography = ({ category, experiment }) => {
   }, [showLyapunov, dimensions.width, dimensions.height])
 
   // Zoom drag handlers
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
+  const zoomToSelection = (end) => {
+    if (!dragStartRef.current) return
+    isDraggingRef.current = false
+    const start = dragStartRef.current
+    dragStartRef.current = null
 
-    const onDown = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      dragStartRef.current = { x: e.clientX - rect.left, y: e.clientY - rect.top }
-      isDraggingRef.current = true
+    if (Math.abs(end.x - start.x) < 8 || Math.abs(end.y - start.y) < 8) return
+
+    const { width, height } = dimensions
+    const bounds = boundsRef.current
+    const rR = bounds.rMax - bounds.rMin
+    const xR = bounds.xMax - bounds.xMin
+
+    const left = Math.min(start.x, end.x) / width
+    const right = Math.max(start.x, end.x) / width
+    const top = Math.min(start.y, end.y) / height
+    const bottom = Math.max(start.y, end.y) / height
+
+    boundsRef.current = {
+      rMin: bounds.rMin + left * rR,
+      rMax: bounds.rMin + right * rR,
+      xMin: bounds.xMax - bottom * xR,
+      xMax: bounds.xMax - top * xR,
     }
 
-    const onUp = (e) => {
-      if (!isDraggingRef.current || !dragStartRef.current) return
-      isDraggingRef.current = false
-      const rect = canvas.getBoundingClientRect()
-      const end = { x: e.clientX - rect.left, y: e.clientY - rect.top }
-      const start = dragStartRef.current
-      dragStartRef.current = null
-
-      if (Math.abs(end.x - start.x) < 8 || Math.abs(end.y - start.y) < 8) return
-
-      const { width, height } = dimensions
-      const bounds = boundsRef.current
-      const rR = bounds.rMax - bounds.rMin
-      const xR = bounds.xMax - bounds.xMin
-
-      const left = Math.min(start.x, end.x) / width
-      const right = Math.max(start.x, end.x) / width
-      const top = Math.min(start.y, end.y) / height
-      const bottom = Math.max(start.y, end.y) / height
-
-      boundsRef.current = {
-        rMin: bounds.rMin + left * rR,
-        rMax: bounds.rMin + right * rR,
-        xMin: bounds.xMax - bottom * xR,
-        xMax: bounds.xMax - top * xR,
-      }
-
-      needsRenderRef.current = true
-      setMessage(`zoomed to r=[${boundsRef.current.rMin.toFixed(4)}, ${boundsRef.current.rMax.toFixed(4)}]`)
-    }
-
-    canvas.addEventListener('pointerdown', onDown)
-    canvas.addEventListener('pointerup', onUp)
-    return () => {
-      canvas.removeEventListener('pointerdown', onDown)
-      canvas.removeEventListener('pointerup', onUp)
-    }
-  }, [canvasRef, dimensions])
+    needsRenderRef.current = true
+    setMessage(`zoomed to r=[${boundsRef.current.rMin.toFixed(4)}, ${boundsRef.current.rMax.toFixed(4)}]`)
+  }
 
   // --- Controls ---
   const handleModeChange = useCallback((next) => {

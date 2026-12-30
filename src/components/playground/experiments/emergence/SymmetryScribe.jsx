@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react'
 import { useCanvas } from '../../../../hooks/playground/useCanvas'
+import { useMouseInteraction } from '../../../../hooks/playground/useMouseInteraction'
 import ExperimentControls from '../../ExperimentControls'
 import ExperimentMetrics from '../../ExperimentMetrics'
 import ExperimentNav from '../../ExperimentNav'
@@ -56,6 +57,11 @@ const GuideOverlay = ({ width, height, centerX, centerY, order, visible }) => {
 
 const SymmetryScribe = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
+  useMouseInteraction(canvasRef, {
+    onPress: point => handlePointerDown(point),
+    onMove: point => handlePointerMove(point),
+    onRelease: () => handlePointerUp()
+  })
 
   const [mode, setMode] = useState('dihedral')
   const [order, setOrder] = useState(6)
@@ -148,29 +154,13 @@ const SymmetryScribe = ({ category, experiment }) => {
   }, [ctx, dimensions, order, mode, autoHue])
 
   // Pointer position from mouse or touch event
-  const getPos = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return null
-    const rect = canvas.getBoundingClientRect()
-    const clientX = e.clientX ?? e.touches?.[0]?.clientX
-    const clientY = e.clientY ?? e.touches?.[0]?.clientY
-    if (clientX == null) return null
-    return { x: clientX - rect.left, y: clientY - rect.top }
-  }, [canvasRef])
-
-  const handlePointerDown = useCallback((e) => {
-    e.preventDefault()
-    const pos = getPos(e)
-    if (!pos) return
+  const handlePointerDown = useCallback((pos) => {
     isDrawingRef.current = true
     lastPosRef.current = pos
-  }, [getPos])
+  }, [])
 
-  const handlePointerMove = useCallback((e) => {
+  const handlePointerMove = useCallback((pos) => {
     if (!isDrawingRef.current || !lastPosRef.current) return
-    e.preventDefault()
-    const pos = getPos(e)
-    if (!pos) return
 
     const dx = pos.x - lastPosRef.current.x
     const dy = pos.y - lastPosRef.current.y
@@ -181,7 +171,7 @@ const SymmetryScribe = ({ category, experiment }) => {
       lastPosRef.current = pos
       if (autoHue) hueRef.current = (hueRef.current + 0.4) % 360
     }
-  }, [getPos, drawSymmetricStroke, autoHue])
+  }, [drawSymmetricStroke, autoHue])
 
   const handlePointerUp = useCallback(() => {
     isDrawingRef.current = false
@@ -189,28 +179,6 @@ const SymmetryScribe = ({ category, experiment }) => {
     setStrokeCount(strokeCountRef.current)
     setMaxReach(Math.round(maxReachRef.current))
   }, [])
-
-  // Attach pointer events
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    canvas.addEventListener('mousedown', handlePointerDown)
-    canvas.addEventListener('mousemove', handlePointerMove)
-    window.addEventListener('mouseup', handlePointerUp)
-    canvas.addEventListener('touchstart', handlePointerDown, { passive: false })
-    canvas.addEventListener('touchmove', handlePointerMove, { passive: false })
-    canvas.addEventListener('touchend', handlePointerUp)
-
-    return () => {
-      canvas.removeEventListener('mousedown', handlePointerDown)
-      canvas.removeEventListener('mousemove', handlePointerMove)
-      window.removeEventListener('mouseup', handlePointerUp)
-      canvas.removeEventListener('touchstart', handlePointerDown)
-      canvas.removeEventListener('touchmove', handlePointerMove)
-      canvas.removeEventListener('touchend', handlePointerUp)
-    }
-  }, [canvasRef, handlePointerDown, handlePointerMove, handlePointerUp])
 
   const handleModeChange = useCallback((newMode) => {
     setMode(newMode)

@@ -114,7 +114,7 @@ class Particle {
 
 const LinguisticEmergence = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, { onTap: ({ x, y }) => spawnParticles(x, y) })
   const hasInitialized = useRef(false)
 
   const [mode, setMode] = useState('phonemes')
@@ -215,22 +215,6 @@ const LinguisticEmergence = ({ category, experiment }) => {
       ))
     }
   }, [mode, dimensions.width, dimensions.height])
-
-  // Handle canvas click
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleClick = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const y = e.clientY - rect.top
-      spawnParticles(x, y)
-    }
-
-    canvas.addEventListener('click', handleClick)
-    return () => canvas.removeEventListener('click', handleClick)
-  }, [canvasRef, spawnParticles])
 
   // Calculate metrics
   const metrics = useMemo(() => {

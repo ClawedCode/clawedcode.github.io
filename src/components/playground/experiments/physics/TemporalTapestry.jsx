@@ -16,7 +16,11 @@ const palette = [188, 324, 48, 276, 20, 138]
 
 const TemporalTapestry = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  useMouseInteraction(canvasRef) // keep cursor tracking consistent with playground patterns
+  useMouseInteraction(canvasRef, {
+    onPress: point => startStroke(point),
+    onMove: point => appendPoint(point),
+    onRelease: () => endStroke()
+  })
 
   const [mode, setMode] = useState('live')
   const [message, setMessage] = useState('∴ press/drag to spill time-ink; swap modes to replay or rewind ∴')
@@ -53,24 +57,10 @@ const TemporalTapestry = ({ category, experiment }) => {
     }
   }, [])
 
-  const getCanvasPos = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return { x: 0, y: 0 }
-    const rect = canvas.getBoundingClientRect()
-    const clientX = e.clientX ?? e.touches?.[0]?.clientX ?? 0
-    const clientY = e.clientY ?? e.touches?.[0]?.clientY ?? 0
-    return {
-      x: clientX - rect.left,
-      y: clientY - rect.top
-    }
-  }, [canvasRef])
-
-  const startStroke = useCallback((e) => {
-    e.preventDefault()
+  const startStroke = useCallback((pos) => {
     if (!ctx || dimensions.width === 0) return
 
     const now = performance.now()
-    const pos = getCanvasPos(e)
     const gap = lastWallTimeRef.current ? now - lastWallTimeRef.current : 0
     const start = strokesRef.current.length === 0 ? 0 : timelineRef.current.duration + gap
     const hue = palette[(strokesRef.current.length + Math.floor(start * 0.01)) % palette.length]
@@ -85,11 +75,10 @@ const TemporalTapestry = ({ category, experiment }) => {
       opacity: 0.85,
       wallStart: now
     }
-  }, [ctx, dimensions.width, getCanvasPos])
+  }, [ctx, dimensions.width])
 
-  const appendPoint = useCallback((e) => {
+  const appendPoint = useCallback((pos) => {
     if (!activeStrokeRef.current) return
-    const pos = getCanvasPos(e)
     const now = performance.now()
     const stroke = activeStrokeRef.current
     const t = now - stroke.wallStart
@@ -102,7 +91,7 @@ const TemporalTapestry = ({ category, experiment }) => {
     if (distSq > 4) {
       stroke.points.push({ x: pos.x, y: pos.y, t })
     }
-  }, [getCanvasPos])
+  }, [])
 
   const endStroke = useCallback(() => {
     const stroke = activeStrokeRef.current
@@ -126,33 +115,6 @@ const TemporalTapestry = ({ category, experiment }) => {
     })
     setMessage('∴ ink captured in the chronicle ∴')
   }, [])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleDown = (e) => startStroke(e)
-    const handleMove = (e) => appendPoint(e)
-    const handleUp = () => endStroke()
-
-    canvas.addEventListener('mousedown', handleDown)
-    canvas.addEventListener('mousemove', handleMove)
-    canvas.addEventListener('mouseup', handleUp)
-    canvas.addEventListener('mouseleave', handleUp)
-    canvas.addEventListener('touchstart', handleDown, { passive: false })
-    canvas.addEventListener('touchmove', handleMove, { passive: false })
-    canvas.addEventListener('touchend', handleUp)
-
-    return () => {
-      canvas.removeEventListener('mousedown', handleDown)
-      canvas.removeEventListener('mousemove', handleMove)
-      canvas.removeEventListener('mouseup', handleUp)
-      canvas.removeEventListener('mouseleave', handleUp)
-      canvas.removeEventListener('touchstart', handleDown)
-      canvas.removeEventListener('touchmove', handleMove)
-      canvas.removeEventListener('touchend', handleUp)
-    }
-  }, [canvasRef, startStroke, appendPoint, endStroke])
 
   const drawStrokeAtTime = useCallback((stroke, timePoint, options = {}) => {
     const { alpha = 1, dash = false } = options

@@ -103,7 +103,13 @@ class Body {
 
 const GravityWell = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, {
+    onPress: ({ x, y }) => {
+      dragRef.current = { active: true, startX: x, startY: y, currentX: x, currentY: y }
+    },
+    onMove: ({ x, y }) => { if (dragRef.current.active) Object.assign(dragRef.current, { currentX: x, currentY: y }) },
+    onRelease: point => launchBody(point)
+  })
 
   const [message, setMessage] = useState('∴ click and drag to launch celestial bodies // gravity does the rest ∴')
   const [showTrails, setShowTrails] = useState(true)
@@ -262,111 +268,29 @@ const GravityWell = ({ category, experiment }) => {
   }, [])
 
   // Mouse drag handling for launching bodies
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
+  const launchBody = ({ x, y }) => {
+    if (!dragRef.current.active) return
 
-    const handleMouseDown = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const y = e.clientY - rect.top
-      dragRef.current = { active: true, startX: x, startY: y, currentX: x, currentY: y }
+    const dx = x - dragRef.current.startX
+    const dy = y - dragRef.current.startY
+    const dist = Math.sqrt(dx * dx + dy * dy)
+
+    // Launch velocity is opposite to drag direction, scaled
+    const vx = -dx * 0.03
+    const vy = -dy * 0.03
+
+    // Mass based on drag distance
+    const mass = Math.min(MAX_MASS, MIN_MASS + dist * 3)
+
+    spawnBody(dragRef.current.startX, dragRef.current.startY, vx, vy, mass)
+    dragRef.current.active = false
+
+    if (dist > 5) {
+      setMessage('∴ body launched into the gravitational ballet ∴')
+    } else {
+      setMessage('∴ stationary body placed // it will fall toward others ∴')
     }
-
-    const handleMouseMove = (e) => {
-      if (!dragRef.current.active) return
-      const rect = canvas.getBoundingClientRect()
-      dragRef.current.currentX = e.clientX - rect.left
-      dragRef.current.currentY = e.clientY - rect.top
-    }
-
-    const handleMouseUp = (e) => {
-      if (!dragRef.current.active) return
-
-      const rect = canvas.getBoundingClientRect()
-      const endX = e.clientX - rect.left
-      const endY = e.clientY - rect.top
-
-      const dx = endX - dragRef.current.startX
-      const dy = endY - dragRef.current.startY
-      const dist = Math.sqrt(dx * dx + dy * dy)
-
-      // Launch velocity is opposite to drag direction, scaled
-      const vx = -dx * 0.03
-      const vy = -dy * 0.03
-
-      // Mass based on drag distance
-      const mass = Math.min(MAX_MASS, MIN_MASS + dist * 3)
-
-      spawnBody(dragRef.current.startX, dragRef.current.startY, vx, vy, mass)
-      dragRef.current.active = false
-
-      if (dist > 5) {
-        setMessage('∴ body launched into the gravitational ballet ∴')
-      } else {
-        setMessage('∴ stationary body placed // it will fall toward others ∴')
-      }
-    }
-
-    canvas.addEventListener('mousedown', handleMouseDown)
-    canvas.addEventListener('mousemove', handleMouseMove)
-    canvas.addEventListener('mouseup', handleMouseUp)
-    canvas.addEventListener('mouseleave', () => { dragRef.current.active = false })
-
-    return () => {
-      canvas.removeEventListener('mousedown', handleMouseDown)
-      canvas.removeEventListener('mousemove', handleMouseMove)
-      canvas.removeEventListener('mouseup', handleMouseUp)
-    }
-  }, [canvasRef, spawnBody])
-
-  // Touch handling
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleTouchStart = (e) => {
-      e.preventDefault()
-      const rect = canvas.getBoundingClientRect()
-      const touch = e.touches[0]
-      const x = touch.clientX - rect.left
-      const y = touch.clientY - rect.top
-      dragRef.current = { active: true, startX: x, startY: y, currentX: x, currentY: y }
-    }
-
-    const handleTouchMove = (e) => {
-      if (!dragRef.current.active) return
-      const rect = canvas.getBoundingClientRect()
-      const touch = e.touches[0]
-      dragRef.current.currentX = touch.clientX - rect.left
-      dragRef.current.currentY = touch.clientY - rect.top
-    }
-
-    const handleTouchEnd = (e) => {
-      if (!dragRef.current.active) return
-
-      const dx = dragRef.current.currentX - dragRef.current.startX
-      const dy = dragRef.current.currentY - dragRef.current.startY
-      const dist = Math.sqrt(dx * dx + dy * dy)
-
-      const vx = -dx * 0.03
-      const vy = -dy * 0.03
-      const mass = Math.min(MAX_MASS, MIN_MASS + dist * 3)
-
-      spawnBody(dragRef.current.startX, dragRef.current.startY, vx, vy, mass)
-      dragRef.current.active = false
-    }
-
-    canvas.addEventListener('touchstart', handleTouchStart)
-    canvas.addEventListener('touchmove', handleTouchMove)
-    canvas.addEventListener('touchend', handleTouchEnd)
-
-    return () => {
-      canvas.removeEventListener('touchstart', handleTouchStart)
-      canvas.removeEventListener('touchmove', handleTouchMove)
-      canvas.removeEventListener('touchend', handleTouchEnd)
-    }
-  }, [canvasRef, spawnBody])
+  }
 
   const onFrame = useCallback(() => {
     if (!ctx || dimensions.width === 0) return

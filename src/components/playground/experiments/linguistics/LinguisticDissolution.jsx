@@ -66,7 +66,7 @@ class LetterParticle {
       const dy = this.y - mouseY
       const dist = Math.sqrt(dx * dx + dy * dy)
 
-      if (dist < 80) {
+      if (dist > 0 && dist < 80) {
         const force = (80 - dist) / 80
         this.vx += (dx / dist) * force * 2
         this.vy += (dy / dist) * force * 2
@@ -290,9 +290,9 @@ const LinguisticDissolution = ({ category, experiment }) => {
         coherenceForce,
         entropyLevel,
         gravityEnabled,
-        mouse.x,
-        mouse.y,
-        mouse.isDown || mouse.isHovering
+        mouse.positionRef.current.x,
+        mouse.positionRef.current.y,
+        mouse.isInBounds
       )
     })
 
@@ -312,7 +312,7 @@ const LinguisticDissolution = ({ category, experiment }) => {
       setParticleCount(particles.length)
       setCoherenceValue(calculateCoherence())
     }
-  }, [ctx, dimensions, coherenceForce, entropyLevel, gravityEnabled, mouse.x, mouse.y, mouse.isDown, mouse.isHovering, calculateCoherence])
+  }, [ctx, dimensions, coherenceForce, entropyLevel, gravityEnabled, mouse.positionRef, mouse.isInBounds, calculateCoherence])
 
   // Manual animation loop
   useEffect(() => {

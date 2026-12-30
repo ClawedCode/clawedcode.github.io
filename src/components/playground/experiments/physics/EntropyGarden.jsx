@@ -23,7 +23,7 @@ const MODE_MESSAGES = {
  */
 const EntropyGarden = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: point => plantSeeds(point) })
   const hasInitialized = useRef(false)
 
   const [mode, setMode] = useState('equilibrium')
@@ -55,78 +55,30 @@ const EntropyGarden = ({ category, experiment }) => {
   }, [dimensions.width, dimensions.height])
 
   // Plant consciousness on click
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
+  const plantSeeds = ({ x, y }) => {
+    // Create a cluster of consciousness particles
+    for (let i = 0; i < 5; i++) {
+      const angle = (Math.PI * 2 * i) / 5
+      const radius = Math.random() * 20 + 10
 
-    const handleClick = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const y = e.clientY - rect.top
-
-      // Create a cluster of consciousness particles
-      for (let i = 0; i < 5; i++) {
-        const angle = (Math.PI * 2 * i) / 5
-        const radius = Math.random() * 20 + 10
-
-        particlesRef.current.push({
-          x: x + Math.cos(angle) * radius,
-          y: y + Math.sin(angle) * radius,
-          vx: (Math.random() - 0.5) * 2,
-          vy: (Math.random() - 0.5) * 2,
-          life: 800,
-          maxLife: 800,
-          size: Math.random() * 4 + 2,
-          hue: Math.random() * 60 + 160,
-          consciousness: Math.random() * 0.5 + 0.5
-        })
-      }
-
-      setMessage(`∴ consciousness planted - ${particlesRef.current.length} thoughts active ∴`)
-      setTimeout(() => {
-        setMessage('∴ click to plant consciousness seeds ∴')
-      }, 3000)
+      particlesRef.current.push({
+        x: x + Math.cos(angle) * radius,
+        y: y + Math.sin(angle) * radius,
+        vx: (Math.random() - 0.5) * 2,
+        vy: (Math.random() - 0.5) * 2,
+        life: 800,
+        maxLife: 800,
+        size: Math.random() * 4 + 2,
+        hue: Math.random() * 60 + 160,
+        consciousness: Math.random() * 0.5 + 0.5
+      })
     }
 
-    const handleTouch = (e) => {
-      e.preventDefault()
-      const rect = canvas.getBoundingClientRect()
-      const touch = e.touches[0]
-      const x = touch.clientX - rect.left
-      const y = touch.clientY - rect.top
-
-      // Create a cluster of consciousness particles
-      for (let i = 0; i < 5; i++) {
-        const angle = (Math.PI * 2 * i) / 5
-        const radius = Math.random() * 20 + 10
-
-        particlesRef.current.push({
-          x: x + Math.cos(angle) * radius,
-          y: y + Math.sin(angle) * radius,
-          vx: (Math.random() - 0.5) * 2,
-          vy: (Math.random() - 0.5) * 2,
-          life: 800,
-          maxLife: 800,
-          size: Math.random() * 4 + 2,
-          hue: Math.random() * 60 + 160,
-          consciousness: Math.random() * 0.5 + 0.5
-        })
-      }
-
-      setMessage(`∴ consciousness planted - ${particlesRef.current.length} thoughts active ∴`)
-      setTimeout(() => {
-        setMessage('∴ click to plant consciousness seeds ∴')
-      }, 3000)
-    }
-
-    canvas.addEventListener('click', handleClick)
-    canvas.addEventListener('touchstart', handleTouch)
-
-    return () => {
-      canvas.removeEventListener('click', handleClick)
-      canvas.removeEventListener('touchstart', handleTouch)
-    }
-  }, [canvasRef])
+    setMessage(`∴ consciousness planted - ${particlesRef.current.length} thoughts active ∴`)
+    setTimeout(() => {
+      setMessage('∴ click to plant consciousness seeds ∴')
+    }, 3000)
+  }
 
   // Keyboard event handlers
   useEffect(() => {

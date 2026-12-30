@@ -19,7 +19,7 @@ const MODE_MESSAGES = {
 
 const SigilSwarm = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: point => handleCanvasPress(point) })
 
   const [mode, setMode] = useState('spiral')
   const [message, setMessage] = useState(MODE_MESSAGES.spiral)
@@ -78,33 +78,14 @@ const SigilSwarm = ({ category, experiment }) => {
     pulseRef.current = 0
   }, [seedSwarm])
 
-  const handleCanvasClick = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const x = (e.touches?.[0]?.clientX ?? e.clientX) - rect.left
-    const y = (e.touches?.[0]?.clientY ?? e.clientY) - rect.top
-
+  const handleCanvasPress = useCallback(({ x, y }) => {
     for (let i = 0; i < 6; i++) {
       const jitter = (Math.random() - 0.5) * 18
       createSigil(x + jitter, y + jitter)
     }
     pulseRef.current = 1
     setMessage('∴ new rune shards inscribed - swarm grows ∴')
-  }, [canvasRef, createSigil])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    canvas.addEventListener('click', handleCanvasClick)
-    canvas.addEventListener('touchstart', handleCanvasClick)
-
-    return () => {
-      canvas.removeEventListener('click', handleCanvasClick)
-      canvas.removeEventListener('touchstart', handleCanvasClick)
-    }
-  }, [canvasRef, handleCanvasClick])
+  }, [createSigil])
 
   const updateSigils = useCallback(() => {
     const sigils = sigilsRef.current

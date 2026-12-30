@@ -161,7 +161,13 @@ const buildEdges = (mode, nodes, indexByNumber) => {
 
 const PrimeConstellations = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const tooltipRef = useRef(null)
+  const mouse = useMouseInteraction(canvasRef, {
+    // The tooltip follows the pointer without re-rendering the experiment.
+    onMove: ({ x, y }) => {
+      if (tooltipRef.current) Object.assign(tooltipRef.current.style, { left: `${x + 12}px`, top: `${y + 12}px` })
+    }
+  })
 
   const [mode, setMode] = useState('ulam')
   const [extent, setExtent] = useState(625)
@@ -407,8 +413,9 @@ const PrimeConstellations = ({ category, experiment }) => {
         />
         {mouse.isInBounds && highlighted && (
           <div
+            ref={tooltipRef}
             className="absolute px-3 py-2 bg-void-dark/90 border border-void-green/30 text-xs text-void-green font-mono pointer-events-none"
-            style={{ left: mouse.position.x + 12, top: mouse.position.y + 12 }}
+            style={{ left: mouse.positionRef.current.x + 12, top: mouse.positionRef.current.y + 12 }}
           >
             <div>n = {highlighted.n}</div>
             <div>prime: {highlighted.prime ? 'yes' : 'no'}</div>

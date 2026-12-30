@@ -28,7 +28,10 @@ const STEP_INTERVAL_MS = 220
 
 const AffinityLattice = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, {
+    onPress: point => paintCell(point, true),
+    onMove: (point) => { if (point.isDown) paintCell(point, false) }
+  })
 
   const [mode, setMode] = useState('flow')
   const [thresholdIdx, setThresholdIdx] = useState(1)
@@ -220,97 +223,50 @@ const AffinityLattice = ({ category, experiment }) => {
     setSegregationPct(totalPairs > 0 ? (sameFactionPairs / totalPairs) * 100 : 0)
   }, [calcSatisfaction])
 
+  const paintCell = ({ x, y, event }, isFresh) => {
+    if (modeRef.current !== 'paint') return
+    const r = Math.floor(y / cellSizeRef.current)
+    const c = Math.floor(x / cellSizeRef.current)
+    if (r < 0 || r >= rowsRef.current || c < 0 || c >= colsRef.current) return
+    if (!isFresh && r === lastPaintRef.current.r && c === lastPaintRef.current.c) return
+    lastPaintRef.current = { r, c }
+
+    const grid = gridRef.current
+    const cellSize = cellSizeRef.current
+
+    if (event.shiftKey || event.buttons === 2) {
+      if (grid[r][c]) {
+        trailsRef.current.push({
+          x: c * cellSize + cellSize / 2,
+          y: r * cellSize + cellSize / 2,
+          tx: c * cellSize + cellSize / 2,
+          ty: r * cellSize + cellSize / 2,
+          faction: grid[r][c].faction,
+          life: 0.6
+        })
+        grid[r][c] = null
+      }
+    } else {
+      grid[r][c] = {
+        faction: paintFactionRef.current,
+        unhappy: false,
+        satisfaction: 1,
+        pulse: Math.random() * Math.PI * 2,
+        age: 0
+      }
+    }
+  }
+
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
 
-    const getCell = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      const clientX = e.clientX ?? e.touches?.[0]?.clientX ?? 0
-      const clientY = e.clientY ?? e.touches?.[0]?.clientY ?? 0
-      const cellSize = cellSizeRef.current
-      return {
-        r: Math.floor((clientY - rect.top) / cellSize),
-        c: Math.floor((clientX - rect.left) / cellSize)
-      }
-    }
-
-    const applyPaint = (e, isFresh) => {
-      if (modeRef.current !== 'paint') return
-      const { r, c } = getCell(e)
-      if (r < 0 || r >= rowsRef.current || c < 0 || c >= colsRef.current) return
-      if (!isFresh && r === lastPaintRef.current.r && c === lastPaintRef.current.c) return
-      lastPaintRef.current = { r, c }
-
-      const grid = gridRef.current
-      const cellSize = cellSizeRef.current
-
-      if (e.shiftKey || e.button === 2) {
-        if (grid[r][c]) {
-          trailsRef.current.push({
-            x: c * cellSize + cellSize / 2,
-            y: r * cellSize + cellSize / 2,
-            tx: c * cellSize + cellSize / 2,
-            ty: r * cellSize + cellSize / 2,
-            faction: grid[r][c].faction,
-            life: 0.6
-          })
-          grid[r][c] = null
-        }
-      } else {
-        grid[r][c] = {
-          faction: paintFactionRef.current,
-          unhappy: false,
-          satisfaction: 1,
-          pulse: Math.random() * Math.PI * 2,
-          age: 0
-        }
-      }
-    }
-
-    const handleMouseDown = (e) => {
-      if (modeRef.current !== 'paint') return
-      lastPaintRef.current = { r: -1, c: -1 }
-      applyPaint(e, true)
-    }
-
-    const handleMouseMove = (e) => {
-      if (modeRef.current !== 'paint') return
-      if (!mouse.isDown) return
-      applyPaint(e, false)
-    }
-
-    const handleTouchStart = (e) => {
-      if (modeRef.current !== 'paint') return
-      e.preventDefault()
-      lastPaintRef.current = { r: -1, c: -1 }
-      applyPaint(e, true)
-    }
-
-    const handleTouchMove = (e) => {
-      if (modeRef.current !== 'paint') return
-      e.preventDefault()
-      applyPaint(e, false)
-    }
-
     const handleContextMenu = (e) => {
       if (modeRef.current === 'paint') e.preventDefault()
     }
-
-    canvas.addEventListener('mousedown', handleMouseDown)
-    canvas.addEventListener('mousemove', handleMouseMove)
-    canvas.addEventListener('touchstart', handleTouchStart, { passive: false })
-    canvas.addEventListener('touchmove', handleTouchMove, { passive: false })
     canvas.addEventListener('contextmenu', handleContextMenu)
-
-    return () => {
-      canvas.removeEventListener('mousedown', handleMouseDown)
-      canvas.removeEventListener('mousemove', handleMouseMove)
-      canvas.removeEventListener('touchstart', handleTouchStart)
-      canvas.removeEventListener('touchmove', handleTouchMove)
-      canvas.removeEventListener('contextmenu', handleContextMenu)
-    }
-  }, [canvasRef, mouse.isDown])
+    return () => canvas.removeEventListener('contextmenu', handleContextMenu)
+  }, [canvasRef])
 
   const onFrame = useCallback(() => {
     if (!ctx || dimensions.width === 0) return

@@ -16,7 +16,7 @@ const MODES = [
 
 const CrystalForge = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: point => handleCanvasPress(point) })
 
   const [mode, setMode] = useState('crystal')
   const [running, setRunning] = useState(true)
@@ -114,29 +114,10 @@ const CrystalForge = ({ category, experiment }) => {
     if (anchored) anchorsRef.current.add(idx)
   }, [index])
 
-  const handleCanvasClick = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const clientX = e.clientX ?? e.touches?.[0]?.clientX ?? 0
-    const clientY = e.clientY ?? e.touches?.[0]?.clientY ?? 0
-    const gx = Math.floor((clientX - rect.left) / CELL)
-    const gy = Math.floor((clientY - rect.top) / CELL)
-
-    seedCrystal(gx, gy, true)
+  const handleCanvasPress = useCallback(({ x, y }) => {
+    seedCrystal(Math.floor(x / CELL), Math.floor(y / CELL), true)
     setMessage('∴ manual shard planted // anchor locked ∴')
-  }, [canvasRef, seedCrystal])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    canvas.addEventListener('click', handleCanvasClick)
-    canvas.addEventListener('touchstart', handleCanvasClick)
-    return () => {
-      canvas.removeEventListener('click', handleCanvasClick)
-      canvas.removeEventListener('touchstart', handleCanvasClick)
-    }
-  }, [canvasRef, handleCanvasClick])
+  }, [seedCrystal])
 
   const adjacentOccupied = useCallback((x, y) => {
     const { cols, rows, cells } = gridRef.current
@@ -310,8 +291,8 @@ const CrystalForge = ({ category, experiment }) => {
     })
 
     if (mouse.isInBounds) {
-      const gx = Math.floor(mouse.position.x / CELL)
-      const gy = Math.floor(mouse.position.y / CELL)
+      const gx = Math.floor(mouse.positionRef.current.x / CELL)
+      const gy = Math.floor(mouse.positionRef.current.y / CELL)
       ctx.strokeStyle = 'rgba(102, 255, 204, 0.5)'
       ctx.lineWidth = 1
       ctx.strokeRect(gx * CELL + 0.5, gy * CELL + 0.5, CELL - 1, CELL - 1)
@@ -325,7 +306,7 @@ const CrystalForge = ({ category, experiment }) => {
         { label: 'flux', value: flux }
       ])
     }
-  }, [ctx, dimensions.height, dimensions.width, flux, mode, mouse.isInBounds, mouse.position, running, stepWalkers])
+  }, [ctx, dimensions.height, dimensions.width, flux, mode, mouse.isInBounds, mouse.positionRef, running, stepWalkers])
 
   useEffect(() => {
     if (dimensions.width === 0) return

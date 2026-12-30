@@ -628,7 +628,7 @@ const LetterpressOracle = ({ category, experiment }) => {
       <div className="letterpress-stage flex-1 min-h-0 relative">
         <canvas
           ref={canvasRef}
-          className={`absolute z-10 inset-0 w-full h-full ${mode === 'impress' ? 'cursor-ns-resize' : 'cursor-default'}`}
+          className={`absolute z-10 inset-0 w-full h-full touch-none ${mode === 'impress' ? 'cursor-ns-resize' : 'cursor-default'}`}
           data-testid="letterpress-canvas"
         />
       </div>

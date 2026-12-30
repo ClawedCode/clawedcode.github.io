@@ -94,7 +94,7 @@ const cloneTape = (tape) => Uint8Array.from(tape)
 
 const TuringTape = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: ({ x }) => toggleCellAtPosition(x) })
 
   const [mode, setMode] = useState('weaver')
   const [message, setMessage] = useState('∴ turing tape hums — click cells to flip bits ∴')
@@ -189,34 +189,15 @@ const TuringTape = ({ category, experiment }) => {
     setMessage('∴ time stitched backward by one glyph ∴')
   }, [])
 
-  const toggleCellAtPosition = useCallback((clientX) => {
+  const toggleCellAtPosition = useCallback((x) => {
     const visibleCells = Math.max(10, Math.floor(dimensions.width / CELL_WIDTH))
     const startIdx = headRef.current - Math.floor(visibleCells / 2)
-    const cellIndex = Math.floor(clientX / CELL_WIDTH)
+    const cellIndex = Math.floor(x / CELL_WIDTH)
     const tapeIndex = wrapIndex(startIdx + cellIndex)
     tapeRef.current[tapeIndex] = tapeRef.current[tapeIndex] === 1 ? 0 : 1
     recalcOnes()
     setTick((t) => t + 1)
   }, [dimensions.width, recalcOnes])
-
-  const handleCanvasClick = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const clientX = e.clientX ?? e.touches?.[0]?.clientX ?? 0
-    toggleCellAtPosition(clientX - rect.left)
-  }, [canvasRef, toggleCellAtPosition])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    canvas.addEventListener('click', handleCanvasClick)
-    canvas.addEventListener('touchstart', handleCanvasClick)
-    return () => {
-      canvas.removeEventListener('click', handleCanvasClick)
-      canvas.removeEventListener('touchstart', handleCanvasClick)
-    }
-  }, [canvasRef, handleCanvasClick])
 
   const drawTape = useCallback(() => {
     if (!ctx || dimensions.width === 0) return

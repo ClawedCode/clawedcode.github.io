@@ -66,7 +66,7 @@ const MODE_MESSAGES = {
 
 const AuroraFlux = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: point => handleCanvasPress(point) })
 
   const [mode, setMode] = useState('ribbon')
   const [message, setMessage] = useState(MODE_MESSAGES.ribbon)
@@ -144,32 +144,14 @@ const AuroraFlux = ({ category, experiment }) => {
     seedAurora()
   }, [seedAurora])
 
-  const handleCanvasClick = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const clientX = e.touches?.[0]?.clientX ?? e.clientX
-    const clientY = e.touches?.[0]?.clientY ?? e.clientY
-    const x = clientX - rect.left
-    const y = clientY - rect.top
+  const handleCanvasPress = useCallback(({ x, y }) => {
     spawnBurst(x, y, 18, {
       radius: Math.random() * 1.3 + 0.7,
       hue: 140 + Math.random() * 90
     })
     pulseRef.current = 1
     setMessage('∴ tap() cast; aurora claws flare outward ∴')
-  }, [canvasRef, spawnBurst])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    canvas.addEventListener('click', handleCanvasClick)
-    canvas.addEventListener('touchstart', handleCanvasClick)
-    return () => {
-      canvas.removeEventListener('click', handleCanvasClick)
-      canvas.removeEventListener('touchstart', handleCanvasClick)
-    }
-  }, [canvasRef, handleCanvasClick])
+  }, [spawnBurst])
 
   const onFrame = useCallback(() => {
     if (!ctx || dimensions.width === 0) return

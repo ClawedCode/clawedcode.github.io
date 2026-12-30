@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useCanvas } from '../../../../hooks/playground/useCanvas'
+import { useMouseInteraction } from '../../../../hooks/playground/useMouseInteraction'
 import ExperimentControls from '../../ExperimentControls'
 import ExperimentMetrics from '../../ExperimentMetrics'
 import ExperimentNav from '../../ExperimentNav'
@@ -23,6 +24,7 @@ const SIM_SCALE = 2
 
 const PhysarumNetwork = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
+  const mouse = useMouseInteraction(canvasRef)
 
   const [mode, setMode] = useState('forager')
   const [message, setMessage] = useState('60,000 agents released // scent trails self-organize into transport networks')
@@ -31,7 +33,6 @@ const PhysarumNetwork = ({ category, experiment }) => {
   const simRef = useRef(null)
   const paramsRef = useRef({ ...PRESETS.forager })
   const feedModeRef = useRef(false)
-  const mouseRef = useRef({ x: 0, y: 0, down: false })
   const densityRef = useRef(0)
 
   useEffect(() => { feedModeRef.current = feedMode }, [feedMode])
@@ -70,42 +71,6 @@ const PhysarumNetwork = ({ category, experiment }) => {
     }
   }, [dimensions, ctx])
 
-  // Mouse tracking for feed interaction
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const getPos = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      return {
-        x: ((e.clientX ?? e.touches?.[0]?.clientX ?? 0) - rect.left) / SIM_SCALE,
-        y: ((e.clientY ?? e.touches?.[0]?.clientY ?? 0) - rect.top) / SIM_SCALE
-      }
-    }
-
-    const onMove = (e) => Object.assign(mouseRef.current, getPos(e))
-    const onDown = (e) => Object.assign(mouseRef.current, getPos(e), { down: true })
-    const onUp = () => { mouseRef.current.down = false }
-
-    canvas.addEventListener('mousemove', onMove)
-    canvas.addEventListener('mousedown', onDown)
-    canvas.addEventListener('mouseup', onUp)
-    canvas.addEventListener('mouseleave', onUp)
-    canvas.addEventListener('touchmove', onMove, { passive: true })
-    canvas.addEventListener('touchstart', onDown, { passive: true })
-    canvas.addEventListener('touchend', onUp)
-
-    return () => {
-      canvas.removeEventListener('mousemove', onMove)
-      canvas.removeEventListener('mousedown', onDown)
-      canvas.removeEventListener('mouseup', onUp)
-      canvas.removeEventListener('mouseleave', onUp)
-      canvas.removeEventListener('touchmove', onMove)
-      canvas.removeEventListener('touchstart', onDown)
-      canvas.removeEventListener('touchend', onUp)
-    }
-  }, [canvasRef])
-
   const onFrame = useCallback(() => {
     const sim = simRef.current
     if (!sim || !ctx) return
@@ -119,9 +84,9 @@ const PhysarumNetwork = ({ category, experiment }) => {
     const sDist = p.sensorDist
 
     // Deposit chemoattractant at mouse position
-    if (mouseRef.current.down && feedModeRef.current) {
-      const mx = Math.floor(mouseRef.current.x)
-      const my = Math.floor(mouseRef.current.y)
+    if (mouse.isDown && feedModeRef.current) {
+      const mx = Math.floor(mouse.positionRef.current.x / SIM_SCALE)
+      const my = Math.floor(mouse.positionRef.current.y / SIM_SCALE)
       for (let dy = -8; dy <= 8; dy++) {
         for (let dx = -8; dx <= 8; dx++) {
           if (dx * dx + dy * dy > 64) continue
@@ -223,7 +188,7 @@ const PhysarumNetwork = ({ category, experiment }) => {
     // Scale up to main canvas
     ctx.imageSmoothingEnabled = true
     ctx.drawImage(offscreen, 0, 0, dimensions.width, dimensions.height)
-  }, [ctx, dimensions])
+  }, [ctx, dimensions, mouse.isDown, mouse.positionRef])
 
   // Animation loop
   useEffect(() => {

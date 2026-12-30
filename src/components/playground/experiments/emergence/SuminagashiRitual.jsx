@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useCanvas } from '../../../../hooks/playground/useCanvas'
+import { useMouseInteraction } from '../../../../hooks/playground/useMouseInteraction'
 import ExperimentControls from '../../ExperimentControls'
 import ExperimentMetrics from '../../ExperimentMetrics'
 import ExperimentNav from '../../ExperimentNav'
@@ -217,6 +218,10 @@ function clearGrid(surf) {
 
 const SuminagashiRitual = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
+  const mouse = useMouseInteraction(canvasRef, {
+    onPress: point => beginStroke(point),
+    onMove: (point) => { if (point.isDown) extendStroke(point) }
+  })
 
   const [mode, setMode] = useState('drop')
   const [colorIdx, setColorIdx] = useState(0)
@@ -231,9 +236,7 @@ const SuminagashiRitual = ({ category, experiment }) => {
   const offCvs = useRef(null)
   const offCtxRef = useRef(null)
   const imgDataRef = useRef(null)
-  const lastPos = useRef({ x: -1, y: -1 })
-  const cursorPos = useRef({ x: 0, y: 0, active: false })
-  const drawingRef = useRef(false)
+  const lastPos = useRef({ x: 0, y: 0 })
   const dropsRef = useRef(0)
   const strokesRef = useRef(0)
   const dirtyRef = useRef(true)
@@ -258,101 +261,50 @@ const SuminagashiRitual = ({ category, experiment }) => {
     dirtyRef.current = true
   }, [])
 
-  // Mouse / touch event wiring
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
+  const toGrid = ({ x, y }) => ({ x: x / dimensions.width * GRID, y: y / dimensions.height * GRID })
 
-    const toGrid = (cx, cy) => {
-      const r = canvas.getBoundingClientRect()
-      return { x: (cx - r.left) / r.width * GRID, y: (cy - r.top) / r.height * GRID }
+  const beginStroke = (point) => {
+    const pos = toGrid(point)
+    lastPos.current = pos
+
+    if (modeRef.current === 'drop') {
+      inkDrop(surfRef.current, tmpRef.current, pos.x, pos.y, INKS[colorIdxRef.current].rgb)
+      dropsRef.current++
+      dirtyRef.current = true
     }
-    const xy = (e) => {
-      const cx = e.clientX ?? e.touches?.[0]?.clientX ?? 0
-      const cy = e.clientY ?? e.touches?.[0]?.clientY ?? 0
-      return toGrid(cx, cy)
-    }
+  }
 
-    const onDown = (e) => {
-      const pos = xy(e)
-      drawingRef.current = true
-      lastPos.current = pos
-      cursorPos.current = { ...pos, active: true }
+  const extendStroke = (point) => {
+    const pos = toGrid(point)
+    const prev = lastPos.current
 
-      if (modeRef.current === 'drop') {
-        inkDrop(surfRef.current, tmpRef.current, pos.x, pos.y, INKS[colorIdxRef.current].rgb)
-        dropsRef.current++
-        dirtyRef.current = true
-      }
-    }
+    const dx = pos.x - prev.x, dy = pos.y - prev.y
+    const dist = Math.sqrt(dx * dx + dy * dy)
+    if (dist < 1) return
 
-    const onMove = (e) => {
-      const pos = xy(e)
-      cursorPos.current = { ...pos, active: true }
-      if (!drawingRef.current) return
+    const m = modeRef.current
+    const s = surfRef.current, t = tmpRef.current
 
-      const prev = lastPos.current
-      if (prev.x < 0) { lastPos.current = pos; return }
-
-      const dx = pos.x - prev.x, dy = pos.y - prev.y
-      const dist = Math.sqrt(dx * dx + dy * dy)
-      if (dist < 1) return
-
-      const m = modeRef.current
-      const s = surfRef.current, t = tmpRef.current
-
-      if (m === 'stylus') {
-        combDisplace(s, t, pos.x, pos.y, dx * 2, dy * 2, 35)
-        strokesRef.current++
-        dirtyRef.current = true
-      } else if (m === 'rake') {
-        rakeDisplace(s, t, pos.x, pos.y, dx * 2, dy * 2, 60, 5)
-        strokesRef.current++
-        dirtyRef.current = true
-      } else if (m === 'vortex') {
-        vortexDisplace(s, t, pos.x, pos.y, 40)
-        strokesRef.current++
-        dirtyRef.current = true
-      } else if (m === 'drop' && dist > 15) {
-        inkDrop(s, t, pos.x, pos.y, INKS[colorIdxRef.current].rgb)
-        dropsRef.current++
-        dirtyRef.current = true
-      }
-
-      lastPos.current = pos
+    if (m === 'stylus') {
+      combDisplace(s, t, pos.x, pos.y, dx * 2, dy * 2, 35)
+      strokesRef.current++
+      dirtyRef.current = true
+    } else if (m === 'rake') {
+      rakeDisplace(s, t, pos.x, pos.y, dx * 2, dy * 2, 60, 5)
+      strokesRef.current++
+      dirtyRef.current = true
+    } else if (m === 'vortex') {
+      vortexDisplace(s, t, pos.x, pos.y, 40)
+      strokesRef.current++
+      dirtyRef.current = true
+    } else if (m === 'drop' && dist > 15) {
+      inkDrop(s, t, pos.x, pos.y, INKS[colorIdxRef.current].rgb)
+      dropsRef.current++
+      dirtyRef.current = true
     }
 
-    const onUp = () => {
-      drawingRef.current = false
-      lastPos.current = { x: -1, y: -1 }
-    }
-    const onEnter = () => { cursorPos.current.active = true }
-    const onLeave = () => {
-      cursorPos.current.active = false
-      drawingRef.current = false
-      lastPos.current = { x: -1, y: -1 }
-    }
-
-    canvas.addEventListener('mousedown', onDown)
-    canvas.addEventListener('mousemove', onMove)
-    canvas.addEventListener('mouseenter', onEnter)
-    canvas.addEventListener('mouseleave', onLeave)
-    canvas.addEventListener('touchstart', onDown, { passive: true })
-    canvas.addEventListener('touchmove', onMove, { passive: true })
-    window.addEventListener('mouseup', onUp)
-    window.addEventListener('touchend', onUp)
-
-    return () => {
-      canvas.removeEventListener('mousedown', onDown)
-      canvas.removeEventListener('mousemove', onMove)
-      canvas.removeEventListener('mouseenter', onEnter)
-      canvas.removeEventListener('mouseleave', onLeave)
-      canvas.removeEventListener('touchstart', onDown)
-      canvas.removeEventListener('touchmove', onMove)
-      window.removeEventListener('mouseup', onUp)
-      window.removeEventListener('touchend', onUp)
-    }
-  }, [canvasRef])
+    lastPos.current = pos
+  }
 
   // Render frame
   const onFrame = useCallback(() => {
@@ -378,9 +330,8 @@ const SuminagashiRitual = ({ category, experiment }) => {
     ctx.fillRect(0, 0, w, h)
 
     // Tool cursor
-    const cur = cursorPos.current
-    if (cur.active) {
-      const cx = (cur.x / GRID) * w, cy = (cur.y / GRID) * h
+    if (mouse.isInBounds) {
+      const { x: cx, y: cy } = mouse.positionRef.current
       const m = modeRef.current
       const scale = Math.min(w, h) / GRID
       let r, color
@@ -411,7 +362,7 @@ const SuminagashiRitual = ({ category, experiment }) => {
       setDropCount(dropsRef.current)
       setStrokeCount(strokesRef.current)
     }
-  }, [ctx, dimensions])
+  }, [ctx, dimensions, mouse.isInBounds, mouse.positionRef])
 
   // Animation loop
   useEffect(() => {

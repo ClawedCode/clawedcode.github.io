@@ -25,7 +25,7 @@ const EVENT_DESCRIPTIONS = [
 
 const TemporalDrift = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, { onPress: ({ x, y }) => createEventAtPosition(x, y) })
   const hasInitialized = useRef(false)
 
   const [events, setEvents] = useState([])
@@ -262,35 +262,6 @@ const TemporalDrift = ({ category, experiment }) => {
       }
     }, 100)
   }, [dimensions, updateMessage, createEventAtPosition])
-
-  // Handle canvas click
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleClick = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const y = e.clientY - rect.top
-      createEventAtPosition(x, y)
-    }
-
-    const handleTouch = (e) => {
-      e.preventDefault()
-      const rect = canvas.getBoundingClientRect()
-      const touch = e.touches[0]
-      const x = touch.clientX - rect.left
-      const y = touch.clientY - rect.top
-      createEventAtPosition(x, y)
-    }
-
-    canvas.addEventListener('click', handleClick)
-    canvas.addEventListener('touchstart', handleTouch)
-    return () => {
-      canvas.removeEventListener('click', handleClick)
-      canvas.removeEventListener('touchstart', handleTouch)
-    }
-  }, [canvasRef, createEventAtPosition])
 
   // Initial seed
   useEffect(() => {

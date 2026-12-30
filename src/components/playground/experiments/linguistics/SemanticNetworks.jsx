@@ -7,7 +7,18 @@ import ExperimentNav from '../../ExperimentNav'
 
 const SemanticNetworks = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, {
+    onPress: point => grabNode(point),
+    onMove: ({ x, y }) => {
+      const node = draggedNodeRef.current
+      if (!node) return
+      node.x = x - dragOffsetRef.current.x
+      node.y = y - dragOffsetRef.current.y
+      node.vx = 0
+      node.vy = 0
+    },
+    onRelease: () => { draggedNodeRef.current = null }
+  })
 
   const [wordInput, setWordInput] = useState('')
   const [message, setMessage] = useState('enter a word to begin the network...')
@@ -324,72 +335,19 @@ const SemanticNetworks = ({ category, experiment }) => {
   }, [handleAddWord])
 
   // Mouse interaction for dragging nodes
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
+  const grabNode = ({ x, y }) => {
+    for (const node of nodesRef.current.values()) {
+      const dx = x - node.x
+      const dy = y - node.y
+      const distance = Math.sqrt(dx * dx + dy * dy)
 
-    const handleMouseDown = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const y = e.clientY - rect.top
-
-      for (const node of nodesRef.current.values()) {
-        const dx = x - node.x
-        const dy = y - node.y
-        const distance = Math.sqrt(dx * dx + dy * dy)
-
-        if (distance < node.radius + 5) {
-          draggedNodeRef.current = node
-          dragOffsetRef.current = { x: dx, y: dy }
-          break
-        }
+      if (distance < node.radius + 5) {
+        draggedNodeRef.current = node
+        dragOffsetRef.current = { x: dx, y: dy }
+        break
       }
     }
-
-    const handleMouseMove = (e) => {
-      if (!draggedNodeRef.current) return
-
-      const rect = canvas.getBoundingClientRect()
-      draggedNodeRef.current.x = e.clientX - rect.left - dragOffsetRef.current.x
-      draggedNodeRef.current.y = e.clientY - rect.top - dragOffsetRef.current.y
-      draggedNodeRef.current.vx = 0
-      draggedNodeRef.current.vy = 0
-    }
-
-    const handleMouseUp = () => {
-      draggedNodeRef.current = null
-    }
-
-    const handleTouchStart = (e) => {
-      e.preventDefault()
-      const touch = e.touches[0]
-      handleMouseDown({ clientX: touch.clientX, clientY: touch.clientY })
-    }
-
-    const handleTouchMove = (e) => {
-      e.preventDefault()
-      const touch = e.touches[0]
-      handleMouseMove({ clientX: touch.clientX, clientY: touch.clientY })
-    }
-
-    canvas.addEventListener('mousedown', handleMouseDown)
-    canvas.addEventListener('mousemove', handleMouseMove)
-    canvas.addEventListener('mouseup', handleMouseUp)
-    canvas.addEventListener('mouseleave', handleMouseUp)
-    canvas.addEventListener('touchstart', handleTouchStart)
-    canvas.addEventListener('touchmove', handleTouchMove)
-    canvas.addEventListener('touchend', handleMouseUp)
-
-    return () => {
-      canvas.removeEventListener('mousedown', handleMouseDown)
-      canvas.removeEventListener('mousemove', handleMouseMove)
-      canvas.removeEventListener('mouseup', handleMouseUp)
-      canvas.removeEventListener('mouseleave', handleMouseUp)
-      canvas.removeEventListener('touchstart', handleTouchStart)
-      canvas.removeEventListener('touchmove', handleTouchMove)
-      canvas.removeEventListener('touchend', handleMouseUp)
-    }
-  }, [canvasRef])
+  }
 
   // Render loop
   const onFrame = useCallback(() => {

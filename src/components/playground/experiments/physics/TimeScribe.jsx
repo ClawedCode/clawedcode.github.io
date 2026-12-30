@@ -23,7 +23,11 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 
 const TimeScribe = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, {
+    onPress: ({ x, y }) => { if (mode === 'scribe' && isRecordingRef.current) startStroke(x, y) },
+    onMove: ({ x, y }) => appendPoint(x, y),
+    onRelease: () => endStroke()
+  })
 
   const [mode, setMode] = useState('scribe')
   const [message, setMessage] = useState('∴ time.scribe() booting • hold record() and ink your memory ∴')
@@ -92,51 +96,6 @@ const TimeScribe = ({ category, experiment }) => {
     }
     activeStrokeRef.current = null
   }, [])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const getPos = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      const clientX = e.clientX ?? e.touches?.[0]?.clientX ?? 0
-      const clientY = e.clientY ?? e.touches?.[0]?.clientY ?? 0
-      return {
-        x: clientX - rect.left,
-        y: clientY - rect.top
-      }
-    }
-
-    const handlePointerDown = (e) => {
-      if (mode !== 'scribe' || !isRecordingRef.current) return
-      e.preventDefault()
-      const pos = getPos(e)
-      startStroke(pos.x, pos.y)
-    }
-
-    const handlePointerMove = (e) => {
-      if (!activeStrokeRef.current) return
-      e.preventDefault()
-      const pos = getPos(e)
-      appendPoint(pos.x, pos.y)
-    }
-
-    const handlePointerUp = () => {
-      endStroke()
-    }
-
-    canvas.addEventListener('pointerdown', handlePointerDown)
-    canvas.addEventListener('pointermove', handlePointerMove)
-    window.addEventListener('pointerup', handlePointerUp)
-    canvas.addEventListener('pointerleave', handlePointerUp)
-
-    return () => {
-      canvas.removeEventListener('pointerdown', handlePointerDown)
-      canvas.removeEventListener('pointermove', handlePointerMove)
-      window.removeEventListener('pointerup', handlePointerUp)
-      canvas.removeEventListener('pointerleave', handlePointerUp)
-    }
-  }, [appendPoint, canvasRef, endStroke, mode, startStroke])
 
   useEffect(() => {
     const timeline = timelineRef.current

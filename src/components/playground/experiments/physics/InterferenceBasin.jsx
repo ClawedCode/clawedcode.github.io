@@ -15,7 +15,7 @@ const SCALE = 4 // render at 1/4 resolution for performance
 
 const InterferenceBasin = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, { onTap: point => toggleSource(point) })
 
   const [mode, setMode] = useState('amplitude')
   const [message, setMessage] = useState('∴ click to place wave sources // watch interference emerge ∴')
@@ -28,42 +28,30 @@ const InterferenceBasin = ({ category, experiment }) => {
   const frameCountRef = useRef(0)
 
   // Click to place or remove emitters
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
+  const toggleSource = ({ x, y }) => {
+    // Remove if clicking near existing emitter
+    const removeIdx = emittersRef.current.findIndex(em => {
+      const dx = em.x - x
+      const dy = em.y - y
+      return dx * dx + dy * dy < 400
+    })
 
-    const handleClick = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const y = e.clientY - rect.top
-
-      // Remove if clicking near existing emitter
-      const removeIdx = emittersRef.current.findIndex(em => {
-        const dx = em.x - x
-        const dy = em.y - y
-        return dx * dx + dy * dy < 400
+    if (removeIdx >= 0) {
+      emittersRef.current.splice(removeIdx, 1)
+      setSourceCount(emittersRef.current.length)
+      setMessage(`∴ source silenced // ${emittersRef.current.length} remain ∴`)
+    } else {
+      const freq = 0.025 + Math.random() * 0.025
+      emittersRef.current.push({
+        x, y,
+        frequency: freq,
+        phase: Math.random() * Math.PI * 2,
+        amplitude: 1
       })
-
-      if (removeIdx >= 0) {
-        emittersRef.current.splice(removeIdx, 1)
-        setSourceCount(emittersRef.current.length)
-        setMessage(`∴ source silenced // ${emittersRef.current.length} remain ∴`)
-      } else {
-        const freq = 0.025 + Math.random() * 0.025
-        emittersRef.current.push({
-          x, y,
-          frequency: freq,
-          phase: Math.random() * Math.PI * 2,
-          amplitude: 1
-        })
-        setSourceCount(emittersRef.current.length)
-        setMessage(`∴ source ${emittersRef.current.length} placed // ${(freq * 1000).toFixed(0)}mHz ∴`)
-      }
+      setSourceCount(emittersRef.current.length)
+      setMessage(`∴ source ${emittersRef.current.length} placed // ${(freq * 1000).toFixed(0)}mHz ∴`)
     }
-
-    canvas.addEventListener('click', handleClick)
-    return () => canvas.removeEventListener('click', handleClick)
-  }, [canvasRef])
+  }
 
   const onFrame = useCallback(() => {
     if (!ctx || dimensions.width === 0) return

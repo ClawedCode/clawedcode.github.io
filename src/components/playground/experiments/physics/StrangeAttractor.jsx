@@ -115,7 +115,17 @@ class Tracer {
 
 const StrangeAttractor = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, {
+    onPress: (point) => { dragRef.current = point },
+    onMove: (point) => {
+      if (!point.isDown) return
+      const rotation = rotationRef.current
+      rotation.y += (point.x - dragRef.current.x) * 0.01
+      rotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, rotation.x + (point.y - dragRef.current.y) * 0.01))
+      dragRef.current = point
+    },
+    onTap: ({ x, y }) => spawnTracer(x, y)
+  })
 
   const [attractorType, setAttractorType] = useState('lorenz')
   const [message, setMessage] = useState('∴ deterministic chaos // click to seed tracers ∴')
@@ -125,7 +135,7 @@ const StrangeAttractor = ({ category, experiment }) => {
 
   const tracersRef = useRef([])
   const rotationRef = useRef({ x: 0.3, y: 0 })
-  const dragRef = useRef({ active: false, lastX: 0, lastY: 0 })
+  const dragRef = useRef({ x: 0, y: 0 })
   const timeRef = useRef(0)
   const zoomRef = useRef(1)
 
@@ -230,69 +240,6 @@ const StrangeAttractor = ({ category, experiment }) => {
     setMessage('∴ phase space cleared // seed new chaos ∴')
   }, [])
 
-  // Click to spawn tracer
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleClick = (e) => {
-      if (dragRef.current.active) return
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const y = e.clientY - rect.top
-      spawnTracer(x, y)
-    }
-
-    canvas.addEventListener('click', handleClick)
-    return () => canvas.removeEventListener('click', handleClick)
-  }, [canvasRef, spawnTracer])
-
-  // Drag to rotate
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleMouseDown = (e) => {
-      dragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY, moved: false }
-    }
-
-    const handleMouseMove = (e) => {
-      if (!dragRef.current.active) return
-      const dx = e.clientX - dragRef.current.lastX
-      const dy = e.clientY - dragRef.current.lastY
-
-      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
-        dragRef.current.moved = true
-      }
-
-      rotationRef.current.y += dx * 0.01
-      rotationRef.current.x += dy * 0.01
-      rotationRef.current.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, rotationRef.current.x))
-
-      dragRef.current.lastX = e.clientX
-      dragRef.current.lastY = e.clientY
-    }
-
-    const handleMouseUp = (e) => {
-      if (dragRef.current.moved) {
-        // Prevent click event from firing
-        e.stopPropagation()
-      }
-      dragRef.current.active = false
-      dragRef.current.moved = false
-    }
-
-    canvas.addEventListener('mousedown', handleMouseDown)
-    window.addEventListener('mousemove', handleMouseMove)
-    window.addEventListener('mouseup', handleMouseUp)
-
-    return () => {
-      canvas.removeEventListener('mousedown', handleMouseDown)
-      window.removeEventListener('mousemove', handleMouseMove)
-      window.removeEventListener('mouseup', handleMouseUp)
-    }
-  }, [canvasRef])
-
   // Scroll to zoom
   useEffect(() => {
     const canvas = canvasRef.current
@@ -317,7 +264,7 @@ const StrangeAttractor = ({ category, experiment }) => {
     ctx.fillRect(0, 0, dimensions.width, dimensions.height)
 
     // Auto-rotate
-    if (autoRotate && !dragRef.current.active) {
+    if (autoRotate && !mouse.isDown) {
       rotationRef.current.y += 0.003
     }
 
@@ -379,7 +326,7 @@ const StrangeAttractor = ({ category, experiment }) => {
     if (tracersRef.current.length === 0 && timeRef.current > 30) {
       handleInject()
     }
-  }, [attractor, autoRotate, ctx, dimensions, handleInject, isPaused, mouse.isInBounds, mouse.positionRef, project, showTrails])
+  }, [attractor, autoRotate, ctx, dimensions, handleInject, isPaused, mouse.isDown, mouse.isInBounds, mouse.positionRef, project, showTrails])
 
   useEffect(() => {
     if (!ctx || dimensions.width === 0) return

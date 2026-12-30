@@ -202,7 +202,11 @@ const DEFAULT_LIBRARY = () => {
 
 const GestureOracle = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, {
+    onPress: point => startStroke(point),
+    onMove: point => appendPoint(point),
+    onRelease: () => endStroke()
+  })
 
   const [mode, setMode] = useState('seer')
   const [message, setMessage] = useState('∴ draw a sigil stroke • oracle reports the closest archetype ∴')
@@ -218,18 +222,6 @@ const GestureOracle = ({ category, experiment }) => {
   const lastNormalizedRef = useRef(null)
   const lastLabelRef = useRef('none')
   const customCountRef = useRef(0)
-
-  const getCanvasPos = useCallback((event) => {
-    const canvas = canvasRef.current
-    if (!canvas) return { x: 0, y: 0 }
-    const rect = canvas.getBoundingClientRect()
-    const clientX = event.clientX ?? event.touches?.[0]?.clientX ?? 0
-    const clientY = event.clientY ?? event.touches?.[0]?.clientY ?? 0
-    return {
-      x: clientX - rect.left,
-      y: clientY - rect.top
-    }
-  }, [canvasRef])
 
   const recognizeStroke = useCallback((rawPoints) => {
     if (!rawPoints || rawPoints.length < 6) return null
@@ -274,20 +266,17 @@ const GestureOracle = ({ category, experiment }) => {
     }
   }, [mode])
 
-  const startStroke = useCallback((event) => {
-    event.preventDefault()
+  const startStroke = useCallback(({ x, y }) => {
     if (!ctx || dimensions.width === 0) return
-    const pos = getCanvasPos(event)
     activeStrokeRef.current = {
-      points: [pos],
+      points: [{ x, y }],
       created: performance.now()
     }
-  }, [ctx, dimensions.width, getCanvasPos])
+  }, [ctx, dimensions.width])
 
-  const appendPoint = useCallback((event) => {
+  const appendPoint = useCallback(({ x, y }) => {
     if (!activeStrokeRef.current) return
-    event.preventDefault()
-    const pos = getCanvasPos(event)
+    const pos = { x, y }
     const points = activeStrokeRef.current.points
     const last = points[points.length - 1]
     if (!last) {
@@ -299,7 +288,7 @@ const GestureOracle = ({ category, experiment }) => {
     if (dx * dx + dy * dy > 4) {
       points.push(pos)
     }
-  }, [getCanvasPos])
+  }, [])
 
   const endStroke = useCallback(() => {
     const stroke = activeStrokeRef.current
@@ -342,33 +331,6 @@ const GestureOracle = ({ category, experiment }) => {
 
     setMessage(`∴ ${recognized.label} rune ${recognized.mirrored ? 'reflected ' : ''}at ${(recognized.confidence * 100).toFixed(0)}% confidence ∴`)
   }, [recognizeStroke])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleDown = (event) => startStroke(event)
-    const handleMove = (event) => appendPoint(event)
-    const handleUp = () => endStroke()
-
-    canvas.addEventListener('mousedown', handleDown)
-    canvas.addEventListener('mousemove', handleMove)
-    canvas.addEventListener('mouseup', handleUp)
-    canvas.addEventListener('mouseleave', handleUp)
-    canvas.addEventListener('touchstart', handleDown, { passive: false })
-    canvas.addEventListener('touchmove', handleMove, { passive: false })
-    canvas.addEventListener('touchend', handleUp)
-
-    return () => {
-      canvas.removeEventListener('mousedown', handleDown)
-      canvas.removeEventListener('mousemove', handleMove)
-      canvas.removeEventListener('mouseup', handleUp)
-      canvas.removeEventListener('mouseleave', handleUp)
-      canvas.removeEventListener('touchstart', handleDown)
-      canvas.removeEventListener('touchmove', handleMove)
-      canvas.removeEventListener('touchend', handleUp)
-    }
-  }, [canvasRef, startStroke, appendPoint, endStroke])
 
   const handleModeChange = useCallback((nextMode) => {
     setMode(nextMode)

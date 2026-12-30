@@ -68,7 +68,7 @@ class ConsciousnessParticle extends Particle {
 
 const ParticleConsciousness = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: ({ x, y }) => { if (mode === 'spawn') spawnBurst(x, y, 15) } })
   const hasInitialized = useRef(false)
 
   const [mode, setMode] = useState('spawn')
@@ -253,21 +253,6 @@ const ParticleConsciousness = ({ category, experiment }) => {
 
     return () => cancelAnimationFrame(frameId)
   }, [ctx, dimensions.width, onFrame])
-
-  // Handle mouse down for spawn burst
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleClick = () => {
-      if (mode === 'spawn') {
-        spawnBurst(mouse.positionRef.current.x, mouse.positionRef.current.y, 15)
-      }
-    }
-
-    canvas.addEventListener('mousedown', handleClick)
-    return () => canvas.removeEventListener('mousedown', handleClick)
-  }, [canvasRef, mode, spawnBurst, mouse.positionRef])
 
   // Mode change handler
   const handleModeChange = useCallback((newMode) => {

@@ -66,7 +66,11 @@ const computeCycleData = (perm) => {
 
 const PermutationSmith = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, {
+    onPress: point => setHovered(nodeAt(point)),
+    onMove: point => setHovered(nodeAt(point)),
+    onTap: point => selectNode(nodeAt(point))
+  })
 
   const [mode, setMode] = useState('cycles')
   const [perm, setPerm] = useState(() => buildIdentity())
@@ -185,67 +189,35 @@ const PermutationSmith = ({ category, experiment }) => {
     setMessage(text)
   }, [])
 
-  const getCanvasPosition = useCallback((event) => {
-    const canvas = canvasRef.current
-    if (!canvas) return { x: 0, y: 0 }
-    const rect = canvas.getBoundingClientRect()
-    return {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top
-    }
-  }, [canvasRef])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleClick = (event) => {
-      if (dimensions.width === 0) return
-      const pos = getCanvasPosition(event)
-      const threshold = Math.min(dimensions.width, dimensions.height) * 0.06
-      let nearest = null
-      for (let i = 0; i < nodePositions.length; i++) {
-        const node = nodePositions[i]
-        const dist = Math.hypot(node.x - pos.x, node.y - pos.y)
-        if (dist < threshold && (!nearest || dist < nearest.dist)) {
-          nearest = { index: i, dist }
-        }
-      }
-
-      if (!nearest) {
-        setSelection(null)
-        return
-      }
-
-      if (selection === null) {
-        setSelection(nearest.index)
-        setMessage(`∴ node ${nearest.index + 1} primed · select partner ∴`)
-      } else {
-        swapIndices(selection, nearest.index)
-        setSelection(null)
-      }
-    }
-
-    canvas.addEventListener('click', handleClick)
-    return () => canvas.removeEventListener('click', handleClick)
-  }, [canvasRef, dimensions.height, dimensions.width, getCanvasPosition, nodePositions, selection, swapIndices])
-
-  useEffect(() => {
-    if (!mouse.isInBounds || nodePositions.length === 0) {
-      setHovered(null)
-      return
-    }
+  const nodeAt = ({ x, y }) => {
     const threshold = Math.min(dimensions.width, dimensions.height) * 0.06
-    const { x, y } = mouse.position
     let nearest = null
-    nodePositions.forEach((node, idx) => {
+    let best = threshold
+    nodePositions.forEach((node, index) => {
       const dist = Math.hypot(node.x - x, node.y - y)
-      if (dist < threshold && (!nearest || dist < nearest.dist)) {
-        nearest = { idx, dist }
+      if (dist < best) {
+        best = dist
+        nearest = index
       }
     })
-    setHovered(nearest ? nearest.idx : null)
-  }, [dimensions.height, dimensions.width, mouse.isInBounds, mouse.position, nodePositions])
+    return nearest
+  }
+
+  const selectNode = (index) => {
+    if (index === null) {
+      setSelection(null)
+    } else if (selection === null) {
+      setSelection(index)
+      setMessage(`∴ node ${index + 1} primed · select partner ∴`)
+    } else {
+      swapIndices(selection, index)
+      setSelection(null)
+    }
+  }
+
+  useEffect(() => {
+    setHovered(mouse.isInBounds ? nodeAt(mouse.positionRef.current) : null)
+  }, [mouse.isInBounds, nodePositions])
 
   const cycleStats = useMemo(() => computeCycleData(perm), [perm])
 

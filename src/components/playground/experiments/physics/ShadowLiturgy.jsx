@@ -89,7 +89,10 @@ function castLight(light, walls, width, height) {
 
 const ShadowLiturgy = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, {
+    onPress: point => handlePress(point),
+    onRelease: point => handleRelease(point)
+  })
 
   const [mode, setMode] = useState('light')
   const [message, setMessage] = useState('place lights to illuminate the void // draw walls to cast shadows')
@@ -101,85 +104,55 @@ const ShadowLiturgy = ({ category, experiment }) => {
   const timeRef = useRef(0)
   const eclipseRef = useRef(0)
 
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
+  const handlePress = ({ x, y }) => {
+    if (mode === 'light') {
+      const color = LIGHT_COLORS[colorIndexRef.current % LIGHT_COLORS.length]
+      lightsRef.current.push({
+        x, y, color,
+        radius: 300 + Math.random() * 200,
+        phase: Math.random() * Math.PI * 2
+      })
+      colorIndexRef.current++
+      setMessage(`light ${lightsRef.current.length} placed // shadows shift`)
+    } else if (mode === 'wall') {
+      drawingWallRef.current = { x1: x, y1: y }
+    } else if (mode === 'erase') {
+      let minDist = 30
+      let removeType = null
+      let removeIndex = -1
 
-    const handleDown = (e) => {
-      e.preventDefault()
-      const rect = canvas.getBoundingClientRect()
-      const clientX = e.clientX ?? e.touches?.[0]?.clientX
-      const clientY = e.clientY ?? e.touches?.[0]?.clientY
-      const x = clientX - rect.left
-      const y = clientY - rect.top
+      lightsRef.current.forEach((l, i) => {
+        const d = Math.hypot(l.x - x, l.y - y)
+        if (d < minDist) { minDist = d; removeType = 'light'; removeIndex = i }
+      })
 
-      if (mode === 'light') {
-        const color = LIGHT_COLORS[colorIndexRef.current % LIGHT_COLORS.length]
-        lightsRef.current.push({
-          x, y, color,
-          radius: 300 + Math.random() * 200,
-          phase: Math.random() * Math.PI * 2
-        })
-        colorIndexRef.current++
-        setMessage(`light ${lightsRef.current.length} placed // shadows shift`)
-      } else if (mode === 'wall') {
-        drawingWallRef.current = { x1: x, y1: y }
-      } else if (mode === 'erase') {
-        let minDist = 30
-        let removeType = null
-        let removeIndex = -1
+      wallsRef.current.forEach((w, i) => {
+        const mx = (w.x1 + w.x2) / 2
+        const my = (w.y1 + w.y2) / 2
+        const d = Math.hypot(mx - x, my - y)
+        if (d < minDist) { minDist = d; removeType = 'wall'; removeIndex = i }
+      })
 
-        lightsRef.current.forEach((l, i) => {
-          const d = Math.hypot(l.x - x, l.y - y)
-          if (d < minDist) { minDist = d; removeType = 'light'; removeIndex = i }
-        })
-
-        wallsRef.current.forEach((w, i) => {
-          const mx = (w.x1 + w.x2) / 2
-          const my = (w.y1 + w.y2) / 2
-          const d = Math.hypot(mx - x, my - y)
-          if (d < minDist) { minDist = d; removeType = 'wall'; removeIndex = i }
-        })
-
-        if (removeType === 'light') {
-          lightsRef.current.splice(removeIndex, 1)
-          setMessage('light extinguished')
-        } else if (removeType === 'wall') {
-          wallsRef.current.splice(removeIndex, 1)
-          setMessage('wall dissolved')
-        }
+      if (removeType === 'light') {
+        lightsRef.current.splice(removeIndex, 1)
+        setMessage('light extinguished')
+      } else if (removeType === 'wall') {
+        wallsRef.current.splice(removeIndex, 1)
+        setMessage('wall dissolved')
       }
     }
+  }
 
-    const handleUp = (e) => {
-      if (mode === 'wall' && drawingWallRef.current) {
-        const rect = canvas.getBoundingClientRect()
-        const clientX = e.clientX ?? e.changedTouches?.[0]?.clientX
-        const clientY = e.clientY ?? e.changedTouches?.[0]?.clientY
-        const x = clientX - rect.left
-        const y = clientY - rect.top
-
-        const { x1, y1 } = drawingWallRef.current
-        if (Math.hypot(x - x1, y - y1) > 10) {
-          wallsRef.current.push({ x1, y1, x2: x, y2: y })
-          setMessage(`wall ${wallsRef.current.length} inscribed // shadows deepen`)
-        }
-        drawingWallRef.current = null
+  const handleRelease = ({ x, y }) => {
+    if (mode === 'wall' && drawingWallRef.current) {
+      const { x1, y1 } = drawingWallRef.current
+      if (Math.hypot(x - x1, y - y1) > 10) {
+        wallsRef.current.push({ x1, y1, x2: x, y2: y })
+        setMessage(`wall ${wallsRef.current.length} inscribed // shadows deepen`)
       }
+      drawingWallRef.current = null
     }
-
-    canvas.addEventListener('mousedown', handleDown)
-    canvas.addEventListener('mouseup', handleUp)
-    canvas.addEventListener('touchstart', handleDown, { passive: false })
-    canvas.addEventListener('touchend', handleUp)
-
-    return () => {
-      canvas.removeEventListener('mousedown', handleDown)
-      canvas.removeEventListener('mouseup', handleUp)
-      canvas.removeEventListener('touchstart', handleDown)
-      canvas.removeEventListener('touchend', handleUp)
-    }
-  }, [canvasRef, mode])
+  }
 
   const handleScatter = useCallback(() => {
     const w = dimensions.width

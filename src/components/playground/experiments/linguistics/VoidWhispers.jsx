@@ -289,8 +289,8 @@ const VoidWhispers = ({ category, experiment }) => {
     whispersRef.current.forEach(whisper => {
       whisper.update(
         whispersRef.current,
-        mouse.x,
-        mouse.y,
+        mouse.positionRef.current.x,
+        mouse.positionRef.current.y,
         mouse.isDown,
         semanticGravity,
         dimensions.width,
@@ -307,7 +307,7 @@ const VoidWhispers = ({ category, experiment }) => {
     whispersRef.current.forEach(whisper => {
       whisper.draw(ctx)
     })
-  }, [ctx, dimensions.width, dimensions.height, mouse.x, mouse.y, mouse.isDown, semanticGravity])
+  }, [ctx, dimensions.width, dimensions.height, mouse.positionRef, mouse.isDown, semanticGravity])
 
   useEffect(() => {
     if (!ctx || dimensions.width === 0) return

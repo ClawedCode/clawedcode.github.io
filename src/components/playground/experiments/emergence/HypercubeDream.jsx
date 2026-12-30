@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useCanvas } from '../../../../hooks/playground/useCanvas'
+import { useMouseInteraction } from '../../../../hooks/playground/useMouseInteraction'
 import ExperimentControls from '../../ExperimentControls'
 import ExperimentMetrics from '../../ExperimentMetrics'
 import ExperimentNav from '../../ExperimentNav'
@@ -128,6 +129,15 @@ const rotate3D_X = (v, angle) => {
 
 const HypercubeDream = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
+  useMouseInteraction(canvasRef, {
+    onPress: (point) => { dragRef.current = point },
+    onMove: (point) => {
+      if (!point.isDown) return
+      viewRef.current.ry += (point.x - dragRef.current.x) * 0.005
+      viewRef.current.rx += (point.y - dragRef.current.y) * 0.005
+      dragRef.current = point
+    }
+  })
 
   const [polytopeId, setPolytopeId] = useState('tesseract')
   const [message, setMessage] = useState('drag to rotate in 3-space — the fourth dimension unfolds itself')
@@ -136,53 +146,12 @@ const HypercubeDream = ({ category, experiment }) => {
 
   const anglesRef = useRef({ xw: 0, yw: 0, zw: 0 })
   const viewRef = useRef({ rx: 0.3, ry: 0.5 })
-  const dragRef = useRef({ active: false, lx: 0, ly: 0 })
+  const dragRef = useRef({ x: 0, y: 0 })
   const polytopeRef = useRef(polytopeId)
 
   useEffect(() => {
     polytopeRef.current = polytopeId
   }, [polytopeId])
-
-  // Mouse/touch drag for 3D view rotation
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const pos = (e) => ({
-      x: e.clientX ?? e.touches?.[0]?.clientX ?? 0,
-      y: e.clientY ?? e.touches?.[0]?.clientY ?? 0
-    })
-
-    const down = (e) => {
-      const p = pos(e)
-      dragRef.current = { active: true, lx: p.x, ly: p.y }
-    }
-    const move = (e) => {
-      if (!dragRef.current.active) return
-      const p = pos(e)
-      viewRef.current.ry += (p.x - dragRef.current.lx) * 0.005
-      viewRef.current.rx += (p.y - dragRef.current.ly) * 0.005
-      dragRef.current.lx = p.x
-      dragRef.current.ly = p.y
-    }
-    const up = () => { dragRef.current.active = false }
-
-    canvas.addEventListener('mousedown', down)
-    canvas.addEventListener('mousemove', move)
-    window.addEventListener('mouseup', up)
-    canvas.addEventListener('touchstart', down, { passive: true })
-    canvas.addEventListener('touchmove', move, { passive: true })
-    window.addEventListener('touchend', up)
-
-    return () => {
-      canvas.removeEventListener('mousedown', down)
-      canvas.removeEventListener('mousemove', move)
-      window.removeEventListener('mouseup', up)
-      canvas.removeEventListener('touchstart', down)
-      canvas.removeEventListener('touchmove', move)
-      window.removeEventListener('touchend', up)
-    }
-  }, [canvasRef])
 
   const onFrame = useCallback(() => {
     if (!ctx || dimensions.width === 0) return

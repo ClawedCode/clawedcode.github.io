@@ -684,7 +684,7 @@ const QuipuOracle = ({ category, experiment }) => {
       <div className="flex-1 min-h-0 relative bg-void-dark">
         <canvas
           ref={canvasRef}
-          className={`absolute inset-0 w-full h-full ${mode === 'weigh' ? 'cursor-grab' : 'cursor-crosshair'}`}
+          className={`absolute inset-0 w-full h-full touch-none ${mode === 'weigh' ? 'cursor-grab' : 'cursor-crosshair'}`}
           data-testid="quipu-oracle-canvas"
         />
       </div>

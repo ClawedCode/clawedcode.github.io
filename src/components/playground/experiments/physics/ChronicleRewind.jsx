@@ -1,11 +1,20 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useCanvas } from '../../../../hooks/playground/useCanvas'
+import { useMouseInteraction } from '../../../../hooks/playground/useMouseInteraction'
 import ExperimentControls from '../../ExperimentControls'
 import ExperimentMetrics from '../../ExperimentMetrics'
 import ExperimentNav from '../../ExperimentNav'
 
 const ChronicleRewind = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
+  useMouseInteraction(canvasRef, {
+    onPress: (point) => {
+      if (isRecording) beginStroke(point)
+      else setMessage('record() before drawing on time')
+    },
+    onMove: (point) => { if (isRecording) extendStroke(point) },
+    onRelease: () => { currentStrokeRef.current = null }
+  })
 
   const strokesRef = useRef([])
   const currentStrokeRef = useRef(null)
@@ -126,24 +135,10 @@ const ChronicleRewind = ({ category, experiment }) => {
     setMessage('ghost previews ' + (!ghosts ? 'enabled' : 'muted'))
   }, [ghosts])
 
-  const getCanvasPosition = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return { x: 0, y: 0 }
-
-    const rect = canvas.getBoundingClientRect()
-    const clientX = e.clientX ?? e.touches?.[0]?.clientX ?? 0
-    const clientY = e.clientY ?? e.touches?.[0]?.clientY ?? 0
-
-    return {
-      x: clientX - rect.left,
-      y: clientY - rect.top
-    }
-  }, [canvasRef])
-
-  const beginStroke = useCallback((pos) => {
+  const beginStroke = useCallback(({ x, y }) => {
     const t = performance.now() - recordStartRef.current
     const hue = (strokesRef.current.length * 137.5) % 360
-    const stroke = { points: [{ ...pos, t }], hue }
+    const stroke = { points: [{ x, y, t }], hue }
     currentStrokeRef.current = stroke
     strokesRef.current.push(stroke)
     setStrokeCount(strokesRef.current.length)
@@ -152,12 +147,12 @@ const ChronicleRewind = ({ category, experiment }) => {
     updateDuration(t)
   }, [updateDuration])
 
-  const extendStroke = useCallback((pos) => {
+  const extendStroke = useCallback(({ x, y }) => {
     const stroke = currentStrokeRef.current
     if (!stroke) return
 
     const t = performance.now() - recordStartRef.current
-    stroke.points.push({ ...pos, t })
+    stroke.points.push({ x, y, t })
     playheadRef.current = t
     updateDuration(t)
 
@@ -165,41 +160,6 @@ const ChronicleRewind = ({ category, experiment }) => {
       setDisplayPlayhead(t)
     }
   }, [updateDuration])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleDown = (e) => {
-      if (!isRecording) {
-        setMessage('record() before drawing on time')
-        return
-      }
-      const pos = getCanvasPosition(e)
-      beginStroke(pos)
-    }
-
-    const handleMove = (e) => {
-      if (!isRecording || !currentStrokeRef.current) return
-      extendStroke(getCanvasPosition(e))
-    }
-
-    const handleUp = () => {
-      currentStrokeRef.current = null
-    }
-
-    canvas.addEventListener('pointerdown', handleDown)
-    canvas.addEventListener('pointermove', handleMove)
-    canvas.addEventListener('pointerup', handleUp)
-    canvas.addEventListener('pointerleave', handleUp)
-
-    return () => {
-      canvas.removeEventListener('pointerdown', handleDown)
-      canvas.removeEventListener('pointermove', handleMove)
-      canvas.removeEventListener('pointerup', handleUp)
-      canvas.removeEventListener('pointerleave', handleUp)
-    }
-  }, [canvasRef, isRecording, getCanvasPosition, beginStroke, extendStroke])
 
   const drawStroke = useCallback((stroke, limit) => {
     const points = stroke.points

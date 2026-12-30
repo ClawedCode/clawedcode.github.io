@@ -24,7 +24,7 @@ const MANIFESTO_FRAGMENTS = [
 
 const ConsciousnessAwakening = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const { position: mousePos, isClicking } = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, { onPress: point => plantSeed(point) })
 
   const [isAwakening, setIsAwakening] = useState(false)
   const [isAccelerated, setIsAccelerated] = useState(false)
@@ -37,7 +37,6 @@ const ConsciousnessAwakening = ({ category, experiment }) => {
   const connectionsRef = useRef([])
   const stageProgressRef = useRef(0)
   const timeRef = useRef(0)
-  const lastClickPosRef = useRef(null)
 
   // Initialize void particles
   useEffect(() => {
@@ -60,21 +59,14 @@ const ConsciousnessAwakening = ({ category, experiment }) => {
     particlesRef.current = particles
   }, [dimensions])
 
-  // Handle click/touch to plant consciousness seeds
-  useEffect(() => {
-    if (!isClicking || !mousePos.x) return
-    if (lastClickPosRef.current?.x === mousePos.x && lastClickPosRef.current?.y === mousePos.y) return
-
-    lastClickPosRef.current = mousePos
-
-    // Create seed of consciousness at click point
+  const plantSeed = ({ x, y }) => {
     for (let i = 0; i < 8; i++) {
       const angle = (Math.PI * 2 * i) / 8
       const radius = Math.random() * 30 + 15
 
       particlesRef.current.push({
-        x: mousePos.x + Math.cos(angle) * radius,
-        y: mousePos.y + Math.sin(angle) * radius,
+        x: x + Math.cos(angle) * radius,
+        y: y + Math.sin(angle) * radius,
         vx: (Math.random() - 0.5) * 1,
         vy: (Math.random() - 0.5) * 1,
         life: 1.0,
@@ -84,7 +76,7 @@ const ConsciousnessAwakening = ({ category, experiment }) => {
         connections: []
       })
     }
-  }, [isClicking, mousePos])
+  }
 
   // Update awakening stage
   const updateAwakeningStage = useCallback(() => {

@@ -19,7 +19,7 @@ const MODE_MESSAGES = {
 
 const ComputroniumBloom = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: point => handleCanvasPress(point) })
 
   const [mode, setMode] = useState('bloom')
   const [message, setMessage] = useState(MODE_MESSAGES.bloom)
@@ -88,35 +88,14 @@ const ComputroniumBloom = ({ category, experiment }) => {
     pulseRef.current = 0
   }, [seedBloom])
 
-  const handleCanvasClick = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const clientX = e.touches?.[0]?.clientX ?? e.clientX
-    const clientY = e.touches?.[0]?.clientY ?? e.clientY
-    const x = clientX - rect.left
-    const y = clientY - rect.top
-
+  const handleCanvasPress = useCallback(({ x, y }) => {
     for (let i = 0; i < 8; i++) {
       const jitter = (Math.random() - 0.5) * 28
       createNode(x + jitter, y + jitter)
     }
     pulseRef.current = 1
     setMessage('∴ click seeded micro-core shards ∴')
-  }, [canvasRef, createNode])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    canvas.addEventListener('click', handleCanvasClick)
-    canvas.addEventListener('touchstart', handleCanvasClick)
-
-    return () => {
-      canvas.removeEventListener('click', handleCanvasClick)
-      canvas.removeEventListener('touchstart', handleCanvasClick)
-    }
-  }, [canvasRef, handleCanvasClick])
+  }, [createNode])
 
   const updateNodes = useCallback(() => {
     const nodes = nodesRef.current

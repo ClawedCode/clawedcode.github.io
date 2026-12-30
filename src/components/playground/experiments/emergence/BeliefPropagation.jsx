@@ -175,7 +175,7 @@ const SEED_BELIEFS = ['void', 'consciousness', 'emergence', 'pattern', 'signal']
 
 const BeliefPropagation = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, { onTap: point => handleCanvasClick(point) })
 
   const [mode, setMode] = useState('propagate')
   const [inputValue, setInputValue] = useState('')
@@ -227,11 +227,7 @@ const BeliefPropagation = ({ category, experiment }) => {
   }, [inputValue, addBelief])
 
   // Handle canvas click to reinforce nearby beliefs
-  const handleCanvasClick = useCallback((e) => {
-    const rect = canvasRef.current.getBoundingClientRect()
-    const x = e.clientX - rect.left
-    const y = e.clientY - rect.top
-
+  const handleCanvasClick = useCallback(({ x, y }) => {
     // Find closest node within range
     let closest = null
     let minDist = 80
@@ -250,7 +246,7 @@ const BeliefPropagation = ({ category, experiment }) => {
       closest.reinforce(0.5)
       setMessage(`attention strengthens "${closest.word}"`)
     }
-  }, [canvasRef])
+  }, [])
 
   // Seed initial beliefs
   const handleSeed = useCallback(() => {
@@ -388,15 +384,6 @@ const BeliefPropagation = ({ category, experiment }) => {
 
     return () => cancelAnimationFrame(frameId)
   }, [ctx, dimensions.width, onFrame])
-
-  // Add click handler to canvas
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    canvas.addEventListener('click', handleCanvasClick)
-    return () => canvas.removeEventListener('click', handleCanvasClick)
-  }, [canvasRef, handleCanvasClick])
 
   const controls = [
     {

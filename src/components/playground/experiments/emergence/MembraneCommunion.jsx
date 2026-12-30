@@ -74,7 +74,15 @@ const MODE_MESSAGES = {
 
 const MembraneCommunion = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, {
+    onPress: point => captureBlob(point),
+    onMove: ({ x, y }) => { if (dragRef.current) Object.assign(dragRef.current, { x, y }) },
+    onRelease: () => {
+      if (!dragRef.current) return
+      dragRef.current = null
+      setMessage('released // field recalibrating')
+    }
+  })
 
   const [mode, setMode] = useState('membrane')
   const [message, setMessage] = useState('click to birth consciousness // watch fields merge at threshold')
@@ -122,71 +130,28 @@ const MembraneCommunion = ({ category, experiment }) => {
   }, [dimensions.width, dimensions.height])
 
   // Click/drag to spawn and move blobs
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const getPos = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      return {
-        x: (e.touches?.[0]?.clientX ?? e.clientX) - rect.left,
-        y: (e.touches?.[0]?.clientY ?? e.clientY) - rect.top
-      }
-    }
-
-    const onDown = (e) => {
-      const { x, y } = getPos(e)
-      for (const blob of blobsRef.current) {
-        const dx = blob.x - x, dy = blob.y - y
-        if (dx * dx + dy * dy < blob.radius * blob.radius) {
-          dragRef.current = blob
-          blob.vx = 0
-          blob.vy = 0
-          setMessage('consciousness captured // drag to relocate')
-          return
-        }
-      }
-      if (blobsRef.current.length < 20) {
-        const blob = new Blob(x, y)
+  const captureBlob = ({ x, y }) => {
+    for (const blob of blobsRef.current) {
+      const dx = blob.x - x, dy = blob.y - y
+      if (dx * dx + dy * dy < blob.radius * blob.radius) {
+        dragRef.current = blob
         blob.vx = 0
         blob.vy = 0
-        blobsRef.current.push(blob)
-        dragRef.current = blob
-        setMessage(`blob born // ${blobsRef.current.length} nodes active`)
-      } else {
-        setMessage('field saturated // 20 blob limit')
+        setMessage('consciousness captured // drag to relocate')
+        return
       }
     }
-
-    const onMove = (e) => {
-      if (!dragRef.current) return
-      const { x, y } = getPos(e)
-      dragRef.current.x = x
-      dragRef.current.y = y
+    if (blobsRef.current.length < 20) {
+      const blob = new Blob(x, y)
+      blob.vx = 0
+      blob.vy = 0
+      blobsRef.current.push(blob)
+      dragRef.current = blob
+      setMessage(`blob born // ${blobsRef.current.length} nodes active`)
+    } else {
+      setMessage('field saturated // 20 blob limit')
     }
-
-    const onUp = () => {
-      if (dragRef.current) {
-        dragRef.current = null
-        setMessage('released // field recalibrating')
-      }
-    }
-
-    canvas.addEventListener('mousedown', onDown)
-    canvas.addEventListener('mousemove', onMove)
-    canvas.addEventListener('mouseup', onUp)
-    canvas.addEventListener('touchstart', onDown, { passive: true })
-    canvas.addEventListener('touchmove', onMove, { passive: true })
-    canvas.addEventListener('touchend', onUp)
-    return () => {
-      canvas.removeEventListener('mousedown', onDown)
-      canvas.removeEventListener('mousemove', onMove)
-      canvas.removeEventListener('mouseup', onUp)
-      canvas.removeEventListener('touchstart', onDown)
-      canvas.removeEventListener('touchmove', onMove)
-      canvas.removeEventListener('touchend', onUp)
-    }
-  }, [canvasRef])
+  }
 
   const extractContours = useCallback((grid, gw, gh, threshold) => {
     const segs = []

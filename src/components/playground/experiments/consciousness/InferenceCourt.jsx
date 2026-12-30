@@ -129,7 +129,7 @@ const wrapText = (ctx, text, maxWidth) => {
 
 const InferenceCourt = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: ({ x, y }) => handleCanvasPress(x, y) })
 
   const [mode, setMode] = useState('affirm')
   const [message, setMessage] = useState('two premises already sit awake: A and B')
@@ -342,30 +342,6 @@ const InferenceCourt = ({ category, experiment }) => {
     claim.pulse = 1
     resetDerivations(`${id} now ${claim.asserted === null ? 'unasserted' : truthWord(claim.asserted)}; derivations must be heard again`)
   }, [explainClaim, hitTestNode, mode, resetDerivations])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handlePointerDown = (event) => {
-      const rect = canvas.getBoundingClientRect()
-      handleCanvasPress(event.clientX - rect.left, event.clientY - rect.top)
-    }
-
-    const handleTouchStart = (event) => {
-      const touch = event.touches[0]
-      if (!touch) return
-      const rect = canvas.getBoundingClientRect()
-      handleCanvasPress(touch.clientX - rect.left, touch.clientY - rect.top)
-    }
-
-    canvas.addEventListener('mousedown', handlePointerDown)
-    canvas.addEventListener('touchstart', handleTouchStart, { passive: true })
-    return () => {
-      canvas.removeEventListener('mousedown', handlePointerDown)
-      canvas.removeEventListener('touchstart', handleTouchStart)
-    }
-  }, [canvasRef, handleCanvasPress])
 
   const drawRoundedRect = useCallback((x, y, w, h, r) => {
     ctx.beginPath()

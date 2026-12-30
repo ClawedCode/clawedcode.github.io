@@ -81,7 +81,16 @@ const MODES = [
 
 const LeniaGenesis = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, {
+    onRelease: ({ x, y }) => {
+      if (brushMode !== 'observe') return
+      stampOrganism(
+        Math.floor((x / dimensions.width) * GRID),
+        Math.floor((y / dimensions.height) * GRID),
+        7 + Math.floor(Math.random() * 6)
+      )
+    }
+  })
 
   const [preset, setPreset] = useState('orbium')
   const [brushMode, setBrushMode] = useState('observe')
@@ -94,8 +103,6 @@ const LeniaGenesis = ({ category, experiment }) => {
 
   const brushModeRef = useRef('observe')
   const runningRef = useRef(true)
-  const isDrawingRef = useRef(false)
-  const isInBoundsRef = useRef(false)
   const gridRef = useRef({ a: new Float32Array(GRID * GRID), b: new Float32Array(GRID * GRID) })
   const kernelRef = useRef(buildKernel(13, 0.5, 0.15))
   const paramsRef = useRef({ ...PRESETS.orbium })
@@ -118,29 +125,6 @@ const LeniaGenesis = ({ category, experiment }) => {
     offCtxRef.current = c.getContext('2d')
     imgRef.current = offCtxRef.current.createImageData(GRID, GRID)
   }, [])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const down = () => { isDrawingRef.current = true }
-    const up = () => { isDrawingRef.current = false }
-    const enter = () => { isInBoundsRef.current = true }
-    const leave = () => { isInBoundsRef.current = false; isDrawingRef.current = false }
-    canvas.addEventListener('mousedown', down)
-    canvas.addEventListener('touchstart', down, { passive: true })
-    canvas.addEventListener('mouseenter', enter)
-    canvas.addEventListener('mouseleave', leave)
-    window.addEventListener('mouseup', up)
-    window.addEventListener('touchend', up)
-    return () => {
-      canvas.removeEventListener('mousedown', down)
-      canvas.removeEventListener('touchstart', down)
-      canvas.removeEventListener('mouseenter', enter)
-      canvas.removeEventListener('mouseleave', leave)
-      window.removeEventListener('mouseup', up)
-      window.removeEventListener('touchend', up)
-    }
-  }, [canvasRef])
 
   const stampOrganism = useCallback((cx, cy, radius = 12) => {
     const grid = gridRef.current.a
@@ -169,20 +153,6 @@ const LeniaGenesis = ({ category, experiment }) => {
   }, [stampOrganism])
 
   useEffect(() => { seedField() }, [seedField])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const handleClick = (e) => {
-      if (brushModeRef.current !== 'observe') return
-      const rect = canvas.getBoundingClientRect()
-      const gx = Math.floor(((e.clientX - rect.left) / rect.width) * GRID)
-      const gy = Math.floor(((e.clientY - rect.top) / rect.height) * GRID)
-      stampOrganism(gx, gy, 7 + Math.floor(Math.random() * 6))
-    }
-    canvas.addEventListener('click', handleClick)
-    return () => canvas.removeEventListener('click', handleClick)
-  }, [canvasRef, stampOrganism])
 
   const applyPreset = useCallback((name) => {
     const p = PRESETS[name]
@@ -242,7 +212,7 @@ const LeniaGenesis = ({ category, experiment }) => {
 
     const w = dimensions.width, h = dimensions.height
 
-    if (isDrawingRef.current && brushModeRef.current !== 'observe') {
+    if (mouse.isDown && brushModeRef.current !== 'observe') {
       const pos = mouse.positionRef.current
       const gx = Math.floor((pos.x / w) * GRID)
       const gy = Math.floor((pos.y / h) * GRID)
@@ -290,7 +260,7 @@ const LeniaGenesis = ({ category, experiment }) => {
     ctx.fillStyle = vig
     ctx.fillRect(0, 0, w, h)
 
-    if (brushModeRef.current !== 'observe' && isInBoundsRef.current) {
+    if (brushModeRef.current !== 'observe' && mouse.isInBounds) {
       const pos = mouse.positionRef.current
       const sr = (5 / GRID) * Math.min(w, h)
       ctx.strokeStyle = brushModeRef.current === 'erase' ? 'rgba(255, 100, 100, 0.5)' : 'rgba(102, 255, 204, 0.5)'
@@ -301,7 +271,7 @@ const LeniaGenesis = ({ category, experiment }) => {
     }
 
     if (frameRef.current % 16 === 0) updateDisplay()
-  }, [ctx, dimensions, mouse.positionRef, stepSimulation, updateDisplay])
+  }, [ctx, dimensions, mouse.isDown, mouse.isInBounds, mouse.positionRef, stepSimulation, updateDisplay])
 
   useEffect(() => {
     if (!ctx || dimensions.width === 0) return

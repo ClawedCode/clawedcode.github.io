@@ -24,6 +24,7 @@
 - For data additions (field reports, mind captures, playground experiments), ensure IDs/paths match real assets and navigation lists.
 - A playground experiment is one component file, `src/components/playground/experiments/{category}/{Name}.jsx`, plus its entry in `src/data/experiments.js`. The router lazy-loads every file matching that pattern and keys it by the kebab-case file name, which must equal the registry slug. Do not add router imports. Put helper modules in a subfolder, such as `{category}/{name}/`, which the router never treats as an experiment.
 - Every experiment renders `<ExperimentNav />` in its own chrome. Under an experiment route it reads the route params, so it needs no props. It gives the visitor home, the experiment index and newer/older links; a custom back link does not replace it.
+- Canvas input goes through `useMouseInteraction(canvasRef, { onPress, onMove, onRelease, onTap })`, which covers mouse, touch and pen. Do not add `mouse*` or `touch*` listeners beside it: a tap would run both. It returns `positionRef`, `isDown` and `isInBounds`; the position is a ref, so read it in the frame loop.
 - If you add automated tests, follow Vite/Vitest defaults and co-locate specs with source files.
 
 ## Commit & Pull Request Guidelines

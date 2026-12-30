@@ -35,7 +35,11 @@ const buildDefaultPalette = () => [165, 196, 128, 288, 32, 210, 350, 90]
 
 const GraphAtlas = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, {
+    onPress: point => handlePress(point),
+    onMove: point => handleMove(point),
+    onRelease: () => { dragRef.current = null }
+  })
 
   const [mode, setMode] = useState('sculpt')
   const [message, setMessage] = useState('∴ sculpt nodes • weave edges • let signals roam the atlas ∴')
@@ -483,18 +487,6 @@ const GraphAtlas = ({ category, experiment }) => {
     return null
   }, [])
 
-  const getCanvasPosition = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return { x: 0, y: 0 }
-    const rect = canvas.getBoundingClientRect()
-    const clientX = e.clientX ?? e.touches?.[0]?.clientX ?? 0
-    const clientY = e.clientY ?? e.touches?.[0]?.clientY ?? 0
-    return {
-      x: clientX - rect.left,
-      y: clientY - rect.top
-    }
-  }, [canvasRef])
-
   const handleInspectHover = useCallback((node) => {
     if (!node && hoveredNodeRef.current === null) return
     if (node && hoveredNodeRef.current === node.id) return
@@ -515,83 +507,59 @@ const GraphAtlas = ({ category, experiment }) => {
     })
   }, [buildAdjacency, getNodeById])
 
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
+  const handlePress = (pos) => {
+    const node = handlePointerNodeDetection(pos.x, pos.y)
 
-    const handleDown = (e) => {
-      e.preventDefault()
-      const pos = getCanvasPosition(e)
-      const node = handlePointerNodeDetection(pos.x, pos.y)
-
-      if (mode === 'sculpt') {
-        if (node) {
-          dragRef.current = {
-            id: node.id,
-            offsetX: pos.x - node.x,
-            offsetY: pos.y - node.y
-          }
-          setMessage(`∴ dragging ${node.label} ∴`)
+    if (mode === 'sculpt') {
+      if (node) {
+        dragRef.current = {
+          id: node.id,
+          offsetX: pos.x - node.x,
+          offsetY: pos.y - node.y
+        }
+        setMessage(`∴ dragging ${node.label} ∴`)
+      } else {
+        addNode(pos.x, pos.y)
+      }
+    } else if (mode === 'connect') {
+      if (node) {
+        if (!linkStartRef.current || linkStartRef.current === node.id) {
+          linkStartRef.current = node.id
+          setMessage(`∴ link origin ${node.label} selected ∴`)
         } else {
-          addNode(pos.x, pos.y)
-        }
-      } else if (mode === 'connect') {
-        if (node) {
-          if (!linkStartRef.current || linkStartRef.current === node.id) {
-            linkStartRef.current = node.id
-            setMessage(`∴ link origin ${node.label} selected ∴`)
-          } else {
-            toggleEdge(linkStartRef.current, node.id)
-            linkStartRef.current = null
-          }
-        }
-      } else if (mode === 'portals') {
-        if (node) {
-          const stage = e.shiftKey ? 'target' : portalStageRef.current
-          setPortal(node.id, stage)
-        }
-      } else if (mode === 'inspect') {
-        if (node) {
-          handleInspectHover(node)
-          setMessage(`∴ ${node.label} degree ${hoverDetails?.degree ?? 0} ∴`)
+          toggleEdge(linkStartRef.current, node.id)
+          linkStartRef.current = null
         }
       }
-    }
-
-    const handleMove = (e) => {
-      const pos = getCanvasPosition(e)
-      if (dragRef.current) {
-        const node = getNodeById(dragRef.current.id)
-        if (node) {
-          const padding = 32
-          node.x = clamp(pos.x - dragRef.current.offsetX, padding, dimensions.width - padding)
-          node.y = clamp(pos.y - dragRef.current.offsetY, padding, dimensions.height - padding)
-        }
-        return
+    } else if (mode === 'portals') {
+      if (node) {
+        const stage = pos.event.shiftKey ? 'target' : portalStageRef.current
+        setPortal(node.id, stage)
       }
-
-      if (mode === 'inspect') {
-        const node = handlePointerNodeDetection(pos.x, pos.y)
+    } else if (mode === 'inspect') {
+      if (node) {
         handleInspectHover(node)
+        setMessage(`∴ ${node.label} degree ${hoverDetails?.degree ?? 0} ∴`)
       }
     }
+  }
 
-    const handleUp = () => {
-      dragRef.current = null
+  const handleMove = (pos) => {
+    if (dragRef.current) {
+      const node = getNodeById(dragRef.current.id)
+      if (node) {
+        const padding = 32
+        node.x = clamp(pos.x - dragRef.current.offsetX, padding, dimensions.width - padding)
+        node.y = clamp(pos.y - dragRef.current.offsetY, padding, dimensions.height - padding)
+      }
+      return
     }
 
-    canvas.addEventListener('pointerdown', handleDown)
-    canvas.addEventListener('pointermove', handleMove)
-    canvas.addEventListener('pointerup', handleUp)
-    canvas.addEventListener('pointerleave', handleUp)
-
-    return () => {
-      canvas.removeEventListener('pointerdown', handleDown)
-      canvas.removeEventListener('pointermove', handleMove)
-      canvas.removeEventListener('pointerup', handleUp)
-      canvas.removeEventListener('pointerleave', handleUp)
+    if (mode === 'inspect') {
+      const node = handlePointerNodeDetection(pos.x, pos.y)
+      handleInspectHover(node)
     }
-  }, [addNode, canvasRef, dimensions.height, dimensions.width, getCanvasPosition, getNodeById, handleInspectHover, handlePointerNodeDetection, mode, setPortal, toggleEdge])
+  }
 
   useEffect(() => {
     if (!ctx || dimensions.width === 0) return

@@ -15,7 +15,11 @@ const SAMPLE_COUNT = 240
 
 const FourierLoom = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, {
+    onPress: point => beginStroke(point),
+    onMove: point => extendStroke(point),
+    onRelease: () => endStroke()
+  })
 
   const [currentMode, setCurrentMode] = useState('sketch')
   const [isPlaying, setIsPlaying] = useState(false)
@@ -35,20 +39,6 @@ const FourierLoom = ({ category, experiment }) => {
   const timeRef = useRef(0)
 
   const speed = SPEED_STEPS[speedIndex]
-
-  const getCanvasPosition = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return null
-
-    const rect = canvas.getBoundingClientRect()
-    const clientX = e.clientX ?? e.touches?.[0]?.clientX ?? 0
-    const clientY = e.clientY ?? e.touches?.[0]?.clientY ?? 0
-
-    return {
-      x: clientX - rect.left,
-      y: clientY - rect.top
-    }
-  }, [canvasRef])
 
   const resamplePath = useCallback((points, targetCount = SAMPLE_COUNT) => {
     if (points.length < 2) return points
@@ -104,8 +94,8 @@ const FourierLoom = ({ category, experiment }) => {
     setCoverage(Math.min(100, (used / total) * 100))
   }, [harmonics])
 
-  const beginStroke = useCallback((pos) => {
-    if (!pos) return
+  const beginStroke = useCallback(({ x, y }) => {
+    const pos = { x, y }
     pathRef.current = [pos]
     resampledRef.current = []
     fourierRef.current = []
@@ -118,8 +108,9 @@ const FourierLoom = ({ category, experiment }) => {
     setMessage('sketching luminous ink')
   }, [])
 
-  const extendStroke = useCallback((pos) => {
-    if (!isDrawingRef.current || !pos) return
+  const extendStroke = useCallback(({ x, y }) => {
+    if (!isDrawingRef.current) return
+    const pos = { x, y }
 
     const last = lastPosRef.current
     const dx = pos.x - last.x
@@ -136,47 +127,6 @@ const FourierLoom = ({ category, experiment }) => {
     setMessage('stroke captured • transform() to weave epicycles')
     setStrokeVersion(v => v + 1)
   }, [])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleDown = (e) => {
-      e.preventDefault()
-      const pos = getCanvasPosition(e)
-      beginStroke(pos)
-    }
-
-    const handleMove = (e) => {
-      if (!isDrawingRef.current) return
-      e.preventDefault()
-      const pos = getCanvasPosition(e)
-      extendStroke(pos)
-    }
-
-    const handleUp = (e) => {
-      e.preventDefault()
-      endStroke()
-    }
-
-    canvas.addEventListener('mousedown', handleDown)
-    canvas.addEventListener('mousemove', handleMove)
-    canvas.addEventListener('mouseup', handleUp)
-    canvas.addEventListener('mouseleave', handleUp)
-    canvas.addEventListener('touchstart', handleDown, { passive: false })
-    canvas.addEventListener('touchmove', handleMove, { passive: false })
-    canvas.addEventListener('touchend', handleUp)
-
-    return () => {
-      canvas.removeEventListener('mousedown', handleDown)
-      canvas.removeEventListener('mousemove', handleMove)
-      canvas.removeEventListener('mouseup', handleUp)
-      canvas.removeEventListener('mouseleave', handleUp)
-      canvas.removeEventListener('touchstart', handleDown)
-      canvas.removeEventListener('touchmove', handleMove)
-      canvas.removeEventListener('touchend', handleUp)
-    }
-  }, [canvasRef, getCanvasPosition, beginStroke, extendStroke, endStroke])
 
   const computeFourier = useCallback(() => {
     if (pathRef.current.length < 6 || dimensions.width === 0) {

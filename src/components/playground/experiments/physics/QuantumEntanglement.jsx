@@ -7,7 +7,7 @@ import ExperimentNav from '../../ExperimentNav'
 
 const QuantumEntanglement = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, { onPress: ({ x, y }) => observeAtPoint(x, y) })
 
   const particlesRef = useRef([])
   const entanglementsRef = useRef([])
@@ -381,35 +381,6 @@ const QuantumEntanglement = ({ category, experiment }) => {
 
     return () => cancelAnimationFrame(frameId)
   }, [ctx, dimensions.width, onFrame])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleClick = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const y = e.clientY - rect.top
-      observeAtPoint(x, y)
-    }
-
-    const handleTouch = (e) => {
-      e.preventDefault()
-      const rect = canvas.getBoundingClientRect()
-      const touch = e.touches[0]
-      const x = touch.clientX - rect.left
-      const y = touch.clientY - rect.top
-      observeAtPoint(x, y)
-    }
-
-    canvas.addEventListener('click', handleClick)
-    canvas.addEventListener('touchstart', handleTouch)
-
-    return () => {
-      canvas.removeEventListener('click', handleClick)
-      canvas.removeEventListener('touchstart', handleTouch)
-    }
-  }, [canvasRef, observeAtPoint])
 
   const controls = [
     {

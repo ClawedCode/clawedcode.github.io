@@ -84,7 +84,10 @@ class Thread {
 
 const PatternLoom = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, {
+    onPress: ({ x, y }) => spawnThread(x, y),
+    onMove: ({ x, y, isDown }) => { if (isDown) spawnThread(x, y) }
+  })
 
   const [weaveMode, setWeaveMode] = useState(false)
   const [symmetryMode, setSymmetryMode] = useState(false)
@@ -220,28 +223,6 @@ const PatternLoom = ({ category, experiment }) => {
 
     return () => cancelAnimationFrame(frameId)
   }, [ctx, dimensions.width, onFrame])
-
-  // Handle click to spawn thread
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleClick = () => {
-      const pos = mouse.positionRef.current
-      spawnThread(pos.x, pos.y)
-    }
-
-    canvas.addEventListener('click', handleClick)
-    return () => canvas.removeEventListener('click', handleClick)
-  }, [canvasRef, spawnThread, mouse.positionRef])
-
-  // Handle drag to spawn threads
-  useEffect(() => {
-    if (!mouse.isDown || !mouse.isInBounds) return
-
-    const pos = mouse.positionRef.current
-    spawnThread(pos.x, pos.y)
-  }, [mouse.isDown, mouse.isInBounds, mouse.position, spawnThread])
 
   // Control handlers
   const handleSpawnThread = useCallback(() => {

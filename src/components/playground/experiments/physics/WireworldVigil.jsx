@@ -379,7 +379,7 @@ const WireworldVigil = ({ category, experiment }) => {
 
     ctx.shadowBlur = 0
 
-    const hover = coordFromPoint(mouse.position.x, mouse.position.y)
+    const hover = coordFromPoint(mouse.positionRef.current.x, mouse.positionRef.current.y)
     if (hover) {
       const px = offsetX + hover.x * cellSize
       const py = offsetY + hover.y * cellSize
@@ -391,7 +391,7 @@ const WireworldVigil = ({ category, experiment }) => {
       ctx.lineWidth = 2
       ctx.strokeRect(px + 1, py + 1, cellSize - 2, cellSize - 2)
     }
-  }, [coordFromPoint, ctx, dimensions.height, dimensions.width, mode, mouse.position.x, mouse.position.y])
+  }, [coordFromPoint, ctx, dimensions.height, dimensions.width, mode, mouse.positionRef])
 
   const onFrame = useCallback(() => {
     if (!ctx || dimensions.width === 0) return

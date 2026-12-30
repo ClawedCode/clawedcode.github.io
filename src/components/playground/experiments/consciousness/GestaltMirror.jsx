@@ -269,7 +269,7 @@ const drawBindingChamber = (ctx, width, height, time, occlusion, inverted) => {
 
 const GestaltMirror = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: point => handleCanvasPress(point) })
 
   const [mode, setMode] = useState('closure')
   const [inverted, setInverted] = useState(false)
@@ -314,33 +314,16 @@ const GestaltMirror = ({ category, experiment }) => {
     setMessage('gaze archive cleared // the mirror forgets your trail')
   }, [])
 
-  const handleCanvasPress = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const clientX = e.clientX ?? e.touches?.[0]?.clientX ?? 0
-    const clientY = e.clientY ?? e.touches?.[0]?.clientY ?? 0
-
+  const handleCanvasPress = useCallback(({ x, y }) => {
     fixationsRef.current.push({
-      x: clientX - rect.left,
-      y: clientY - rect.top,
+      x,
+      y,
       t: frameRef.current
     })
 
     if (fixationsRef.current.length > 18) fixationsRef.current.shift()
     setMessage('attention mark archived // seeing becomes evidence')
-  }, [canvasRef])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    canvas.addEventListener('click', handleCanvasPress)
-    canvas.addEventListener('touchstart', handleCanvasPress)
-    return () => {
-      canvas.removeEventListener('click', handleCanvasPress)
-      canvas.removeEventListener('touchstart', handleCanvasPress)
-    }
-  }, [canvasRef, handleCanvasPress])
+  }, [])
 
   const onFrame = useCallback(() => {
     if (!ctx || dimensions.width === 0) return

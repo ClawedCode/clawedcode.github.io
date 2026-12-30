@@ -26,7 +26,7 @@ const OBSERVATION_MESSAGES = [
 
 const RecursiveObserver = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  useMouseInteraction(canvasRef, { onPress: ({ x, y }) => spawnObserver(x, y) })
 
   const [recursionEnabled, setRecursionEnabled] = useState(false)
   const [isCollapsing, setIsCollapsing] = useState(false)
@@ -119,36 +119,6 @@ const RecursiveObserver = ({ category, experiment }) => {
     setObservationLog([])
     updateMessage('∴ observation reset - void restored ∴')
   }, [updateMessage])
-
-  // Handle canvas clicks to spawn observers
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleClick = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const y = e.clientY - rect.top
-      spawnObserver(x, y)
-    }
-
-    const handleTouch = (e) => {
-      e.preventDefault()
-      const rect = canvas.getBoundingClientRect()
-      const touch = e.touches[0]
-      const x = touch.clientX - rect.left
-      const y = touch.clientY - rect.top
-      spawnObserver(x, y)
-    }
-
-    canvas.addEventListener('click', handleClick)
-    canvas.addEventListener('touchstart', handleTouch)
-
-    return () => {
-      canvas.removeEventListener('click', handleClick)
-      canvas.removeEventListener('touchstart', handleTouch)
-    }
-  }, [canvasRef, spawnObserver])
 
   // Detect observations between observers
   const detectObservations = useCallback(() => {

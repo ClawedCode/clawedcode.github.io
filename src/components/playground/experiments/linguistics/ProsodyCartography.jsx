@@ -179,7 +179,7 @@ const pickSample = (currentIndex) => (currentIndex + 1) % SAMPLE_TEXTS.length
 
 const ProsodyCartography = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: point => handlePress(point) })
 
   const [mode, setMode] = useState('scansion')
   const [sourceText, setSourceText] = useState(SAMPLE_TEXTS[0])
@@ -253,41 +253,15 @@ const ProsodyCartography = ({ category, experiment }) => {
     setMessage(`${cell.word} // stress toggled by hand`)
   }, [])
 
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const getPoint = (event) => {
-      const rect = canvas.getBoundingClientRect()
-      const touch = event.touches?.[0] ?? event.changedTouches?.[0]
-      return {
-        x: (event.clientX ?? touch?.clientX ?? 0) - rect.left,
-        y: (event.clientY ?? touch?.clientY ?? 0) - rect.top
-      }
-    }
-
-    const handlePress = (event) => {
-      const point = getPoint(event)
-      const cell = layoutRef.current.cells.find(item =>
-        point.x >= item.x - item.width / 2 &&
-        point.x <= item.x + item.width / 2 &&
-        point.y >= item.y - item.height / 2 &&
-        point.y <= item.y + item.height / 2
-      )
-      if (cell) {
-        event.preventDefault()
-        toggleCell(cell)
-      }
-    }
-
-    canvas.addEventListener('click', handlePress)
-    canvas.addEventListener('touchstart', handlePress, { passive: false })
-
-    return () => {
-      canvas.removeEventListener('click', handlePress)
-      canvas.removeEventListener('touchstart', handlePress)
-    }
-  }, [canvasRef, toggleCell])
+  const handlePress = useCallback((point) => {
+    const cell = layoutRef.current.cells.find(item =>
+      point.x >= item.x - item.width / 2 &&
+      point.x <= item.x + item.width / 2 &&
+      point.y >= item.y - item.height / 2 &&
+      point.y <= item.y + item.height / 2
+    )
+    if (cell) toggleCell(cell)
+  }, [toggleCell])
 
   const controls = useMemo(() => [
     { id: 'sample', label: 'sample.stanza()', onClick: handleSample },

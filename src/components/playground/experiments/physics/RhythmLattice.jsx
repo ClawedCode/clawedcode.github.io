@@ -62,7 +62,13 @@ const createTrack = (id, length, pulses, color) => ({
 
 const RhythmLattice = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, {
+    // onTap, not onPress: a browser only lets a finger start audio once it lifts.
+    onTap: (point) => {
+      primeAudio()
+      handleCanvasToggle(point)
+    }
+  })
 
   const tracksRef = useRef([
     createTrack('φ5', 5, 2, '#7ef2c8'),
@@ -194,13 +200,8 @@ const RhythmLattice = ({ category, experiment }) => {
     setBpm((prev) => Math.min(180, Math.max(50, Math.round(prev + delta))))
   }, [])
 
-  const handleCanvasToggle = useCallback((clientX, clientY) => {
-    const canvas = canvasRef.current
-    if (!canvas || dimensions.width === 0) return
-
-    const rect = canvas.getBoundingClientRect()
-    const x = clientX - rect.left
-    const y = clientY - rect.top
+  const handleCanvasToggle = useCallback(({ x, y }) => {
+    if (dimensions.width === 0) return
 
     const tracks = tracksRef.current
     const margin = 64
@@ -219,33 +220,7 @@ const RhythmLattice = ({ category, experiment }) => {
     track.lastStep = -1
     setRevision((r) => r + 1)
     setMessage(`∴ toggled ${track.id}[${col + 1}] ∴`)
-  }, [canvasRef, dimensions.width, dimensions.height])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleClick = (e) => {
-      primeAudio()
-      handleCanvasToggle(e.clientX, e.clientY)
-    }
-
-    const handleTouch = (e) => {
-      e.preventDefault()
-      const touch = e.touches[0]
-      if (!touch) return
-      primeAudio()
-      handleCanvasToggle(touch.clientX, touch.clientY)
-    }
-
-    canvas.addEventListener('click', handleClick)
-    canvas.addEventListener('touchstart', handleTouch)
-
-    return () => {
-      canvas.removeEventListener('click', handleClick)
-      canvas.removeEventListener('touchstart', handleTouch)
-    }
-  }, [canvasRef, handleCanvasToggle, primeAudio])
+  }, [dimensions.width, dimensions.height])
 
   const onFrame = useCallback(() => {
     if (!ctx || dimensions.width === 0) return

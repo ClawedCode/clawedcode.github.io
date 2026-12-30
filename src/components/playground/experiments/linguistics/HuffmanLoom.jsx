@@ -189,7 +189,13 @@ const computeLayout = (tree) => {
 
 const HuffmanLoom = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const tooltipRef = useRef(null)
+  const mouse = useMouseInteraction(canvasRef, {
+    // The tooltip follows the pointer without re-rendering the experiment.
+    onMove: ({ x, y }) => {
+      if (tooltipRef.current) Object.assign(tooltipRef.current.style, { left: `${x + 16}px`, top: `${y + 16}px` })
+    }
+  })
 
   const [mode, setMode] = useState('tree')
   const [sourceText, setSourceText] = useState(DEFAULT_TEXT)
@@ -693,10 +699,11 @@ const HuffmanLoom = ({ category, experiment }) => {
 
         {hoverInfo && mouse.isInBounds && (
           <div
+            ref={tooltipRef}
             className="absolute px-3 py-2 bg-void-dark/90 border border-void-green/40 text-xs text-void-green font-mono pointer-events-none"
             style={{
-              left: mouse.position.x + 16,
-              top: mouse.position.y + 16
+              left: mouse.positionRef.current.x + 16,
+              top: mouse.positionRef.current.y + 16
             }}
           >
             <div>symbol: {formatSymbol(hoverInfo.char)}</div>

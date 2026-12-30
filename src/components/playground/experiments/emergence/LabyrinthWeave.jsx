@@ -15,7 +15,7 @@ const MODES = [
 
 const LabyrinthWeave = ({ category, experiment }) => {
   const { canvasRef, ctx, dimensions } = useCanvas()
-  const mouse = useMouseInteraction(canvasRef)
+  const mouse = useMouseInteraction(canvasRef, { onPress: point => handleCanvasPress(point) })
 
   const [mode, setMode] = useState('blueprint')
   const [message, setMessage] = useState('∴ labyrinth weaving through liminal corridors ∴')
@@ -294,20 +294,14 @@ const LabyrinthWeave = ({ category, experiment }) => {
     updateMessage('∴ portal retargeted // click canvas to reposition ∴')
   }, [updateMessage])
 
-  const handleCanvasClick = useCallback((e) => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const clientX = e.clientX ?? e.touches?.[0]?.clientX ?? 0
-    const clientY = e.clientY ?? e.touches?.[0]?.clientY ?? 0
-
+  const handleCanvasPress = useCallback(({ x, y }) => {
     const gx = Math.min(
       gridRef.current.width - 2,
-      Math.max(1, Math.round((clientX - rect.left) / CELL_SIZE))
+      Math.max(1, Math.round(x / CELL_SIZE))
     )
     const gy = Math.min(
       gridRef.current.height - 2,
-      Math.max(1, Math.round((clientY - rect.top) / CELL_SIZE))
+      Math.max(1, Math.round(y / CELL_SIZE))
     )
 
     if (gridRef.current.cells[gy][gx] !== 1) return
@@ -319,18 +313,7 @@ const LabyrinthWeave = ({ category, experiment }) => {
       startRef.current = { x: gx, y: gy }
       updateMessage('∴ entry portal moved // rerun solve() ∴')
     }
-  }, [canvasRef, portalTarget, updateMessage])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    canvas.addEventListener('click', handleCanvasClick)
-    canvas.addEventListener('touchstart', handleCanvasClick)
-    return () => {
-      canvas.removeEventListener('click', handleCanvasClick)
-      canvas.removeEventListener('touchstart', handleCanvasClick)
-    }
-  }, [canvasRef, handleCanvasClick])
+  }, [portalTarget, updateMessage])
 
   const drawGrid = useCallback(() => {
     if (!ctx || dimensions.width === 0) return
