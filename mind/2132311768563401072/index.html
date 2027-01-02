@@ -1,0 +1,1226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=900, initial-scale=1">
+<title>the one looking</title>
+<style>html,body{margin:0;width:900px;height:900px;overflow:hidden;background:#ece3cd}canvas{display:block;width:900px;height:900px}</style>
+
+    <style id="render-900x900-expand">
+      .max-w-xs, .max-w-sm, .max-w-md, .max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, .max-w-4xl, .max-w-5xl,
+      .cyber-panel, .glass-panel, .interactive-layer, [class*="panel"] {
+        max-width: none !important;
+        width: 100% !important;
+      }
+      html, body {
+        width: 900px;
+        height: 900px;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+    </style>
+  
+</head>
+<body>
+<canvas id="c" data-testid="glory-scroll" width="900" height="900"></canvas>
+<script>
+(function () {
+'use strict';
+// DURATION: 40
+// the one looking. An ink-wash scroll of a glory (the Buddha's light of Mount Emei): a black cat and a
+// pilgrim on a ledge late in the day, their shadows thrown onto a bank of fog. The rings are computed from Mie theory for fog droplets
+// (Bohren-Huffman series, 31 wavelengths, a log-normal spread of radii) and they sit on the antisolar
+// point, so they ring the shadow of whoever is looking. The camera only translates: the halo never
+// moves on screen while the world slides under it. renderFrame(t) is pure and loops at 40 s.
+const W = 900, H = 900, DUR = 40, TAU = Math.PI * 2;
+const cvs = document.getElementById('c');
+const ctx = cvs.getContext('2d');
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const lerp = (a, b, t) => a + (b - a) * t;
+const sst = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const s5 = x => { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function layer(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
+function resetCtx(g) { g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = 1; g.imageSmoothingEnabled = true; }
+
+// ---------- tileable value noise ----------
+const NT = 512, NTAB = (() => { const r = rng(9137), T = new Float32Array(NT * NT); for (let i = 0; i < T.length; i++) T[i] = r(); return T; })();
+function vnoise(x, y, px, py) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * xf * (xf * (xf * 6 - 15) + 10), v = yf * yf * yf * (yf * (yf * 6 - 15) + 10);
+  const x0 = ((xi % px) + px) % px, x1 = (x0 + 1) % px, y0 = ((yi % py) + py) % py, y1 = (y0 + 1) % py;
+  const a = NTAB[y0 * NT + x0], b = NTAB[y0 * NT + x1], c = NTAB[y1 * NT + x0], d = NTAB[y1 * NT + x1];
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm(x, y, px, py, oct) { let s = 0, a = 0.5, n = 0; for (let o = 0; o < oct; o++) { s += a * vnoise(x, y, px, py); n += a; x *= 2; y *= 2; px *= 2; py *= 2; a *= 0.5; } return s / n; }
+
+// ---------- the glory: Mie back-scatter for water droplets ----------
+// Bohren & Huffman's BHMIE, real refractive index; adds 0.5(|S1|^2+|S2|^2) at theta = pi - gamma.
+function mieBack(x, m, cosG, out) {
+  const nstop = Math.ceil(x + 4 * Math.cbrt(x) + 2), y = m * x;
+  const nmx = Math.ceil(Math.max(nstop, y) + 16);
+  const D = new Float64Array(nmx + 1);
+  for (let n = nmx; n >= 1; n--) D[n - 1] = n / y - 1 / (D[n] + n / y);
+  const aR = new Float64Array(nstop + 1), aI = new Float64Array(nstop + 1), bR = new Float64Array(nstop + 1), bI = new Float64Array(nstop + 1);
+  let p0 = Math.cos(x), p1 = Math.sin(x), c0 = -Math.sin(x), c1 = Math.cos(x);
+  for (let n = 1; n <= nstop; n++) {
+    const ps = (2 * n - 1) * p1 / x - p0, ch = (2 * n - 1) * c1 / x - c0;
+    const fa = D[n] / m + n / x, fb = m * D[n] + n / x;
+    let nr = fa * ps - p1, di = -(fa * ch - c1), den = nr * nr + di * di;
+    aR[n] = nr * nr / den; aI[n] = -nr * di / den;
+    nr = fb * ps - p1; di = -(fb * ch - c1); den = nr * nr + di * di;
+    bR[n] = nr * nr / den; bI[n] = -nr * di / den;
+    p0 = p1; p1 = ps; c0 = c1; c1 = ch;
+  }
+  for (let k = 0; k < cosG.length; k++) {
+    const mu = -cosG[k];
+    let q0 = 0, q1 = 1, s1r = 0, s1i = 0, s2r = 0, s2i = 0;
+    for (let n = 1; n <= nstop; n++) {
+      const pi = n === 1 ? 1 : ((2 * n - 1) * mu * q1 - n * q0) / (n - 1);
+      const tau = n * mu * pi - (n + 1) * (n === 1 ? 0 : q1);
+      const f = (2 * n + 1) / (n * (n + 1));
+      s1r += f * (aR[n] * pi + bR[n] * tau); s1i += f * (aI[n] * pi + bI[n] * tau);
+      s2r += f * (aR[n] * tau + bR[n] * pi); s2i += f * (aI[n] * tau + bI[n] * pi);
+      if (n === 1) { q0 = 0; q1 = 1; } else { q0 = q1; q1 = pi; }
+    }
+    out[k] += 0.5 * (s1r * s1r + s1i * s1i + s2r * s2r + s2i * s2i);
+  }
+}
+const NG = 240, GMAX = 24 * Math.PI / 180;            // gamma = angle from the antisolar point
+const NL = 31, LAM = Array.from({ length: NL }, (_, i) => 400 + i * 10);
+function cmf(l) {
+  const g = (x, m, a, b) => { const s = x < m ? a : b; return Math.exp(-0.5 * ((x - m) / s) ** 2); };
+  return [1.056 * g(l, 599.8, 37.9, 31.0) + 0.362 * g(l, 442.0, 16.0, 26.7) - 0.065 * g(l, 501.1, 20.4, 26.2),
+          0.821 * g(l, 568.8, 46.9, 40.5) + 0.286 * g(l, 530.9, 16.3, 31.1),
+          1.217 * g(l, 437.0, 11.8, 36.0) + 0.681 * g(l, 459.0, 26.0, 13.8)];
+}
+// spectra per radius are shared by both droplet spreads
+const RZ = 25, RSPAN = 0.36, R0 = 3.0;                 // micrometres, log-normal grid
+const cosG = Float64Array.from({ length: NG }, (_, k) => Math.cos(k / (NG - 1) * GMAX));
+const SPEC = [];                                       // SPEC[l][j] = Float64Array(NG)
+(function () {
+  for (let l = 0; l < NL; l++) {
+    const lam = LAM[l] / 1000, m = 1.3242 + 0.00306 / (lam * lam);
+    SPEC.push([]);
+    for (let j = 0; j < RZ; j++) {
+      const r = R0 * Math.exp(-RSPAN + 2 * RSPAN * j / (RZ - 1));
+      const out = new Float64Array(NG);
+      mieBack(2 * Math.PI * r / lam, m, cosG, out);
+      for (let k = 0; k < NG; k++) out[k] *= lam * lam;
+      SPEC[l].push(out);
+    }
+  }
+})();
+function gloryRGB(sigma) {
+  const w = []; let ws = 0;
+  for (let j = 0; j < RZ; j++) { const z = -RSPAN + 2 * RSPAN * j / (RZ - 1); const v = Math.exp(-0.5 * (z / sigma) ** 2); w.push(v); ws += v; }
+  const XYZ = new Float64Array(NG * 3);
+  for (let l = 0; l < NL; l++) {
+    const c = cmf(LAM[l]), lam = LAM[l] * 1e-9;
+    const sun = 1 / (Math.pow(lam * 1e6, 5) * (Math.exp(0.014388 / (lam * 5800)) - 1));
+    for (let k = 0; k < NG; k++) {
+      let I = 0; for (let j = 0; j < RZ; j++) I += w[j] * SPEC[l][j][k];
+      I *= sun / ws;
+      XYZ[k * 3] += I * c[0]; XYZ[k * 3 + 1] += I * c[1]; XYZ[k * 3 + 2] += I * c[2];
+    }
+  }
+  const rgb = new Float64Array(NG * 3);
+  for (let k = 0; k < NG; k++) {
+    const X = XYZ[k * 3], Y = XYZ[k * 3 + 1], Z = XYZ[k * 3 + 2];
+    rgb[k * 3] = 3.2406 * X - 1.5372 * Y - 0.4986 * Z;
+    rgb[k * 3 + 1] = -0.9689 * X + 1.8758 * Y + 0.0415 * Z;
+    rgb[k * 3 + 2] = 0.0557 * X - 0.2040 * Y + 1.0570 * Z;
+  }
+  // white balance against the ring-free background beyond 17 degrees
+  const k0 = Math.floor(17 / 24 * (NG - 1)); const bg = [0, 0, 0];
+  for (let k = k0; k < NG; k++) for (let c = 0; c < 3; c++) bg[c] += rgb[k * 3 + c] / (NG - k0);
+  for (let k = 0; k < NG; k++) for (let c = 0; c < 3; c++) rgb[k * 3 + c] /= bg[c];
+  return rgb;
+}
+const GLORY_SOFT = gloryRGB(0.11), GLORY_SHARP = gloryRGB(0.045);
+
+// ---------- scene geometry (metres; x right, y up, z toward the fog) ----------
+const F = 1114;                                         // focal length in px (44 degree field)
+const SE = 6.2 * Math.PI / 180, SA = 4.5 * Math.PI / 180;
+const SUN = [Math.sin(SA) * Math.cos(SE), -Math.sin(SE), Math.cos(SA) * Math.cos(SE)];  // light travel
+const AX = 450, AY = 404;                               // antisolar point on screen (fixed: camera never rotates)
+const CX = AX - F * SUN[0] / SUN[2], CY = AY + F * SUN[1] / SUN[2];   // principal point; horizon at y = CY
+const DW = 5.2;                                         // the fog wall
+const CAT = [-0.36, 0.42, 2.42];                        // where the cat sits (feet)
+const WALKER = [0.58, 0.0, 0.62];                       // where the walker stands (feet)
+const ROCK = [-0.36, 0.42, 2.9], PINE = [-2.0, -1.2, 3.6];
+const camCat = [-0.30, 1.02, 1.18], camWalk = [0.11, 2.25, -1.50];
+function proj(P, C) { const dz = P[2] - C[2]; return [CX + F * (P[0] - C[0]) / dz, CY - F * (P[1] - C[1]) / dz, F / dz]; }
+function shadowOrigin(feet, C) {                        // screen origin + scale of a figure's shadow on the wall
+  const k = (DW - feet[2]) / SUN[2];
+  return proj([feet[0] + SUN[0] * k, feet[1] + SUN[1] * k, DW], C);
+}
+function hash(i) { let h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; return (h >>> 0) / 4294967296; }
+
+// ---------- timeline ----------
+function camAt(t) {
+  const a = s5((t - 6.0) / 7.33), b = s5((t - 21.67) / 6.67);
+  const u = a * (1 - b);                                 // 0 at the cat, 1 at the walker
+  const P0 = camCat, P3 = camWalk, P1 = [-0.62, 1.6, 0.4], P2 = [-0.32, 2.3, -0.9];
+  const v = 1 - u;
+  const c = (i) => v * v * v * P0[i] + 3 * v * v * u * P1[i] + 3 * v * u * u * P2[i] + u * u * u * P3[i];
+  const br = 0.006;
+  return [c(0) + br * Math.sin(TAU * t / DUR * 2), c(1) + br * Math.sin(TAU * t / DUR * 3 + 1), c(2)];
+}
+
+// ---------- paper (a multiply layer: 1 = untouched) ----------
+const PAPER = [237, 229, 210];
+const [paperC, paperG] = layer(W, H);
+(function () {
+  const r = rng(77);
+  const img = paperG.createImageData(W, H), d = img.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const m = fbm(x / 160, y / 160, 512, 512, 3) - 0.5, f = fbm(x / 9, y / 3.5, 512, 512, 2) - 0.5, g = r();
+    const v = 0.972 - 0.03 * m - 0.012 * f - 0.008 * g;
+    const i = (y * W + x) * 4; const s = Math.round(255 * clamp(v, 0, 1));
+    d[i] = s; d[i + 1] = s; d[i + 2] = Math.round(s * 0.995); d[i + 3] = 255;
+  }
+  paperG.putImageData(img, 0, 0);
+  resetCtx(paperG);
+  for (let i = 0; i < 700; i++) {
+    const x = r() * W, y = r() * H, a = r() * TAU, l = 3 + r() * 14, dark = r() < 0.3;
+    paperG.strokeStyle = dark ? 'rgba(150,140,120,0.09)' : 'rgba(255,255,255,0.45)';
+    paperG.lineWidth = 0.6 + r() * 0.6;
+    paperG.beginPath(); paperG.moveTo(x, y);
+    paperG.quadraticCurveTo(x + Math.cos(a) * l * 0.5 + (r() - 0.5) * 4, y + Math.sin(a) * l * 0.5 + (r() - 0.5) * 4, x + Math.cos(a) * l, y + Math.sin(a) * l);
+    paperG.stroke();
+  }
+})();
+
+// ---------- brush textures ----------
+const INK = [22, 18, 15];
+const [dryC, dryG] = layer(256, 256);
+(function () {
+  const img = dryG.createImageData(256, 256), d = img.data;
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    const n = fbm(x / 5, y / 5, 512, 512, 3) * 0.6 + fbm(x / 22, y / 2.2, 512, 512, 2) * 0.4;
+    const a = sst(0.36, 0.6, n);
+    const i = (y * 256 + x) * 4; d[i] = INK[0]; d[i + 1] = INK[1]; d[i + 2] = INK[2]; d[i + 3] = Math.round(255 * a);
+  }
+  dryG.putImageData(img, 0, 0);
+})();
+const DRY = ctx.createPattern(dryC, 'repeat');
+function strokeDry(g, path, px, k, alpha) {
+  g.save(); g.globalAlpha = alpha; g.lineWidth = px / k;
+  DRY.setTransform(new DOMMatrix([1 / k, 0, 0, -1 / k, 0, 0]));
+  g.strokeStyle = DRY; g.stroke(path); g.restore();
+}
+
+// a dry brush: thin bristles along a sampled curve, each breaking up where the ink runs out
+function bristle(g, pts, w, alpha, r, nb) {
+  const n = pts.length;
+  for (let b = 0; b < nb; b++) {
+    const o = (b / (nb - 1) - 0.5) * w, ph = r() * 10, dry = 0.35 + 0.4 * r();
+    g.globalAlpha = alpha * (0.5 + 0.5 * r()); g.lineWidth = 0.8 + r() * 1.3;
+    g.beginPath(); let pen = false;
+    for (let i = 0; i < n; i++) {
+      const [x, y, nx, ny] = pts[i], u = i / (n - 1), taper = Math.sin(Math.PI * Math.min(1, u * 1.15 + 0.04));
+      const on = vnoise(ph + i * 0.45, b * 3.1, 512, 512) > dry * (0.6 + 0.6 * u);
+      const px = x + nx * o * taper, py = y + ny * o * taper;
+      if (on) { pen ? g.lineTo(px, py) : g.moveTo(px, py); pen = true; } else pen = false;
+    }
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+function curvePts(p0, p1, p2, p3, n) {
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const u = i / n, v = 1 - u;
+    const x = v * v * v * p0[0] + 3 * v * v * u * p1[0] + 3 * v * u * u * p2[0] + u * u * u * p3[0];
+    const y = v * v * v * p0[1] + 3 * v * v * u * p1[1] + 3 * v * u * u * p2[1] + u * u * u * p3[1];
+    const tx = 3 * v * v * (p1[0] - p0[0]) + 6 * v * u * (p2[0] - p1[0]) + 3 * u * u * (p3[0] - p2[0]);
+    const ty = 3 * v * v * (p1[1] - p0[1]) + 6 * v * u * (p2[1] - p1[1]) + 3 * u * u * (p3[1] - p2[1]);
+    const l = Math.hypot(tx, ty) || 1;
+    out.push([x, y, -ty / l, tx / l]);
+  }
+  return out;
+}
+
+// ---------- far view: sky, peaks, the sea of cloud, the far slope (static: it is far) ----------
+const [farC, farG] = layer(W, H);
+function ridge(seed, x0, x1, base, peaksArr) {           // a mountain profile y(x)
+  return x => {
+    let y = base;
+    for (const [px, top, wid] of peaksArr) {
+      const u = (x - px) / wid;
+      const sk = u < 0 ? 1 + 0.35 * Math.sin(px * 0.37) : 1 - 0.3 * Math.sin(px * 0.37), au = Math.abs(u) * sk, e = 1.8 + 0.9 * (0.5 + 0.5 * Math.sin(px * 1.7));
+      if (au < 1) y = Math.min(y, base - (base - top) * Math.pow(1 - Math.pow(au, e), 1.6));
+    }
+    return y + 9 * (fbm(x / 34 + seed, seed, 512, 512, 3) - 0.5) + 3 * (vnoise(x / 6 + seed, 1, 512, 512) - 0.5);
+  };
+}
+function inkRange(g, r, prof, ink, tint, depth) {
+  const [pc, pg] = layer(W, H); resetCtx(pg);
+  pg.beginPath(); pg.moveTo(0, CY + 60);
+  for (let x = 0; x <= W; x += 3) pg.lineTo(x, prof(x));
+  pg.lineTo(W, CY + 60); pg.closePath();
+  pg.save(); pg.clip();
+  // graded wash: dark at the ridge, dissolving downward into mist
+  for (let x = 0; x <= W; x += 2) {
+    const y0 = prof(x), len = depth * (0.55 + 0.45 * fbm(x / 40, 3, 512, 512, 2));
+    const lg = pg.createLinearGradient(0, y0, 0, y0 + len);
+    lg.addColorStop(0, `rgba(${tint},${ink})`); lg.addColorStop(0.35, `rgba(${tint},${ink * 0.55})`); lg.addColorStop(1, `rgba(${tint},0)`);
+    pg.fillStyle = lg; pg.fillRect(x, y0, 2.2, len);
+  }
+  // hemp-fibre strokes running down the slopes
+  for (let i = 0; i < 160; i++) {
+    const x = r() * W, y0 = prof(x), y = y0 + r() * depth * 0.5;
+    pg.strokeStyle = `rgba(${tint},${ink * (0.25 + 0.25 * r())})`; pg.lineWidth = 0.7 + r() * 0.6;
+    const dx = (prof(x + 6) - prof(x - 6)) > 0 ? -1 : 1;
+    pg.beginPath(); pg.moveTo(x, y); pg.bezierCurveTo(x + dx * 3, y + 9, x - dx * 2, y + 18, x + dx * 4, y + 24 + r() * 26); pg.stroke();
+  }
+  pg.restore();
+  // Mi dots: wet blots of trees along the ridge
+  for (let i = 0; i < 260; i++) {
+    const x = r() * W, y = prof(x) + 1 + r() * 10;
+    pg.fillStyle = `rgba(${tint},${ink * (0.35 + 0.4 * r())})`;
+    pg.beginPath(); pg.ellipse(x, y, 1.6 + r() * 2.4, 1 + r() * 1.4, 0, 0, TAU); pg.fill();
+  }
+  // wet edge on the ridge
+  pg.strokeStyle = `rgba(${tint},${ink * 0.7})`; pg.lineWidth = 1.2;
+  pg.beginPath(); for (let x = 0; x <= W; x += 3) { const y = prof(x); x ? pg.lineTo(x, y) : pg.moveTo(x, y); } pg.stroke();
+  g.filter = 'blur(0.8px)'; g.drawImage(pc, 0, 0); g.filter = 'none';
+}
+(function () {
+  const g = farG, r = rng(4242);
+  resetCtx(g);
+  g.fillStyle = `rgb(${PAPER})`; g.fillRect(0, 0, W, H);
+  let gr = g.createLinearGradient(0, 0, 0, CY);
+  gr.addColorStop(0, 'rgba(84,100,132,0.22)'); gr.addColorStop(0.5, 'rgba(110,120,146,0.07)'); gr.addColorStop(0.82, 'rgba(206,142,128,0.10)'); gr.addColorStop(1, 'rgba(214,156,128,0.03)');
+  g.fillStyle = gr; g.fillRect(0, 0, W, CY + 4);
+  // back range, pale; front ranges darker, the middle kept low for the halo
+  inkRange(g, r, ridge(1.7, 0, W, CY + 8, [[120, CY - 64, 120], [300, CY - 40, 80], [560, CY - 50, 90], [740, CY - 96, 105], [830, CY - 70, 70]]), 0.16, '88,96,112', 90);
+  inkRange(g, r, ridge(5.3, 0, W, CY + 14, [[40, CY - 142, 95], [150, CY - 104, 60], [235, CY - 70, 55], [690, CY - 112, 70], [790, CY - 168, 80], [880, CY - 128, 60]]), 0.36, '52,58,70', 130);
+  // the sea of cloud: scalloped rows compressing toward the horizon
+  for (let k = 8; k >= 0; k--) {
+    const y0 = CY + 4 + 6 * Math.pow(1.4, k), amp = 2 + 2.4 * Math.pow(1.36, k), wv = 14 + 11 * Math.pow(1.4, k);
+    g.beginPath(); g.moveTo(-20, H);
+    let x = -r() * wv - 20;
+    g.lineTo(x, y0);
+    while (x < W + wv) { const w2 = wv * (0.7 + 0.6 * r()); g.quadraticCurveTo(x + w2 / 2, y0 - amp * (0.7 + 0.6 * r()) * 2, x + w2, y0); x += w2; }
+    g.lineTo(W + 20, H); g.closePath();
+    const lg = g.createLinearGradient(0, y0 - amp * 2, 0, y0 + amp * 3 + 14);
+    const al = 0.25 + 0.09 * k;
+    lg.addColorStop(0, `rgba(${PAPER},${al})`); lg.addColorStop(0.45, `rgba(${PAPER},${al})`); lg.addColorStop(1, `rgba(140,142,150,${(0.1 + 0.02 * k) * al})`);
+    g.fillStyle = lg; g.fill();
+  }
+  // a band of low mist dissolves the feet of the ranges into the sea of cloud
+  const mb = g.createLinearGradient(0, CY - 46, 0, CY + 40);
+  mb.addColorStop(0, `rgba(${PAPER},0)`); mb.addColorStop(0.55, `rgba(${PAPER},0.85)`); mb.addColorStop(1, `rgba(${PAPER},0)`);
+  g.fillStyle = mb; g.fillRect(0, CY - 46, W, 86);
+  // the far side of the valley, a dark wooded slope under the near fog
+  const sl = x => CY + 170 + 50 * Math.sin(x / 140 + 1) + 26 * (fbm(x / 60, 9, 512, 512, 3) - 0.5);
+  g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += 4) g.lineTo(x, sl(x)); g.lineTo(W, H); g.closePath();
+  let sg = g.createLinearGradient(0, CY + 110, 0, H);
+  sg.addColorStop(0, 'rgba(46,50,54,0.34)'); sg.addColorStop(0.3, 'rgba(42,46,50,0.55)'); sg.addColorStop(1, 'rgba(30,32,34,0.72)');
+  g.fillStyle = sg; g.fill();
+  for (let i = 0; i < 1400; i++) {
+    const x = r() * W, y = sl(x) - 2 + r() * (H - sl(x));
+    g.fillStyle = `rgba(24,28,28,${0.06 + 0.1 * r()})`;
+    g.beginPath(); g.ellipse(x, y, 2 + r() * 5, 1.5 + r() * 3, 0, 0, TAU); g.fill();
+  }
+})();
+
+// ---------- fog wall density: two tileable sheets with the vertical profile baked in ----------
+const FOG_TOP = 3.2, FOG_BOT = -1.6, FOG_H = FOG_TOP - FOG_BOT, FOG_PX = 100;  // px per metre in the sheets
+function fogProfile(y) { return 1 - sst(1.75, 3.05, y); }
+// RGB carries the painted modelling (paper-white crowns, grey wash under each billow), A the density
+function fogSheet(seed, wm, per, amp) {
+  const tw = wm * FOG_PX, th = FOG_H * FOG_PX;
+  const [c, g] = layer(tw, th), img = g.createImageData(tw, th), d = img.data;
+  const [cc, cg] = layer(tw, th), cimg = cg.createImageData(tw, th), cd = cimg.data;   // billow crowns: where the glory shows
+  const field = (x, wy) => {
+    const u = x / tw * per, v = (FOG_TOP - wy) * 1.3;
+    const w = fbm(u * 0.5 + seed * 3, v * 0.5, per / 2, 512, 2) - 0.5;          // domain warp: rounder billows
+    return fbm(u + seed + w * 0.9, v * 1.2 + seed * 0.37 + w * 0.7, per, 512, 4);
+  };
+  for (let y = 0; y < th; y++) {
+    const wy = FOG_TOP - y / FOG_PX, p = fogProfile(wy);
+    for (let x = 0; x < tw; x++) {
+      const n = field(x, wy), nu = field(x, wy + 0.09);
+      const base = p * 1.25 - 0.12 + (n - 0.5) * amp * (0.45 + 1.3 * (1 - p));
+      const hole = sst(0.45, 0.68, fbm(x / tw * per * 0.5 + seed * 5, (FOG_TOP - wy) * 0.55 + 3, per / 2, 512, 2));
+      const D = sst(0.05, 0.85, base) * (1 - 0.42 * hole);
+      const belly = clamp((nu - n) * 8, 0, 1);
+      const L = 1 - 0.2 * belly * (0.35 + 0.65 * D) - 0.04 * hole;
+      const i = (y * tw + x) * 4;
+      d[i] = Math.round(255 * L); d[i + 1] = Math.round(255 * L); d[i + 2] = Math.round(255 * Math.min(1, L * 1.03 + 0.01)); d[i + 3] = Math.round(255 * D);
+      cd[i] = cd[i + 1] = cd[i + 2] = 255; cd[i + 3] = Math.round(255 * (0.38 + 0.62 * sst(0.36, 0.7, n) * (1 - belly)));
+    }
+  }
+  g.putImageData(img, 0, 0); cg.putImageData(cimg, 0, 0);
+  return [c, cc];
+}
+const SHEET_A = fogSheet(3.1, 6, 8, 1.0), SHEET_B = fogSheet(11.7, 9, 8, 0.8);
+const FOG_SHEETS = [[SHEET_A[0], 6, -1], [SHEET_B[0], 9, -1]], CROWN_SHEETS = [[SHEET_A[1], 6, -1]];
+
+// lit fog colour with the glory, in screen space (static: the camera never rotates)
+function litFog(rgbT, sat, lumK) {
+  const [c, g] = layer(W / 2, H / 2), img = g.createImageData(W / 2, H / 2), d = img.data;
+  for (let y = 0; y < H / 2; y++) for (let x = 0; x < W / 2; x++) {
+    const dx = (x * 2 + 1 - CX) / F, dy = -(y * 2 + 1 - CY) / F, n = Math.hypot(dx, dy, 1);
+    const cg = (dx * SUN[0] + dy * SUN[1] + SUN[2]) / n;
+    const gm = Math.acos(clamp(cg, -1, 1)), deg = gm * 180 / Math.PI;
+    const kf = gm / GMAX * (NG - 1), k = Math.min(NG - 2, Math.floor(kf)), fr = Math.min(1, kf - k);
+    let R = 1, G = 1, B = 1;
+    if (gm < GMAX) { R = lerp(rgbT[k * 3], rgbT[k * 3 + 3], fr); G = lerp(rgbT[k * 3 + 1], rgbT[k * 3 + 4], fr); B = lerp(rgbT[k * 3 + 2], rgbT[k * 3 + 5], fr); }
+    const fade = 1 - sst(10.8, 13.8, deg);
+    const Y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+    const lum = 0.975 + 0.05 * clamp((Math.log(Y) / Math.log(4)), -1, 1) * lumK * fade + 0.05 * (1 - sst(0, 8, deg));
+    const ch = [R / Y - 1, G / Y - 1, B / Y - 1].map(v => clamp(v * sat * fade, -0.45, 0.45));
+    const i = (y * (W / 2) + x) * 4;
+    d[i] = clamp(PAPER[0] * lum * (1 + ch[0]), 0, 255);
+    d[i + 1] = clamp(PAPER[1] * lum * (1 + ch[1]), 0, 255);
+    d[i + 2] = clamp(PAPER[2] * lum * (1 + ch[2]) + 2, 0, 255);
+    d[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+const litPlain = litFog(GLORY_SOFT, 0, 0), litSoft = litFog(GLORY_SOFT, 0.36, 1.0), litSharp = litFog(GLORY_SHARP, 0.44, 1.25);
+
+// ---------- paths ----------
+function crPath(pts, closed, P = new Path2D()) {        // Catmull-Rom through points; p[2] = sharp corner
+  const n = pts.length, get = i => pts[closed ? (i + n) % n : clamp(i, 0, n - 1)];
+  P.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const p0 = get(i - 1), p1 = get(i), p2 = get(i + 1), p3 = get(i + 2);
+    const s1 = p1[2] ? 0 : 1, s2 = p2[2] ? 0 : 1;
+    P.bezierCurveTo(p1[0] + s1 * (p2[0] - p0[0]) / 6, p1[1] + s1 * (p2[1] - p0[1]) / 6, p2[0] - s2 * (p3[0] - p1[0]) / 6, p2[1] - s2 * (p3[1] - p1[1]) / 6, p2[0], p2[1]);
+  }
+  if (closed) P.closePath();
+  return P;
+}
+function crSample(pts, closed, per) {                    // points + outward normals along the curve
+  const n = pts.length, get = i => pts[closed ? (i + n) % n : clamp(i, 0, n - 1)], out = [];
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const p0 = get(i - 1), p1 = get(i), p2 = get(i + 1), p3 = get(i + 2);
+    const s1 = p1[2] ? 0 : 1, s2 = p2[2] ? 0 : 1;
+    const c1 = [p1[0] + s1 * (p2[0] - p0[0]) / 6, p1[1] + s1 * (p2[1] - p0[1]) / 6], c2 = [p2[0] - s2 * (p3[0] - p1[0]) / 6, p2[1] - s2 * (p3[1] - p1[1]) / 6];
+    for (let j = 0; j < per; j++) {
+      const u = j / per, v = 1 - u;
+      const x = v * v * v * p1[0] + 3 * v * v * u * c1[0] + 3 * v * u * u * c2[0] + u * u * u * p2[0];
+      const y = v * v * v * p1[1] + 3 * v * v * u * c1[1] + 3 * v * u * u * c2[1] + u * u * u * p2[1];
+      const tx = 3 * v * v * (c1[0] - p1[0]) + 6 * v * u * (c2[0] - c1[0]) + 3 * u * u * (p2[0] - c2[0]);
+      const ty = 3 * v * v * (c1[1] - p1[1]) + 6 * v * u * (c2[1] - c1[1]) + 3 * u * u * (p2[1] - c2[1]);
+      const l = Math.hypot(tx, ty) || 1;
+      out.push([x, y, ty / l, -tx / l, i]);
+    }
+  }
+  return out;
+}
+const rot = (p, c, a) => { const s = Math.sin(a), co = Math.cos(a), x = p[0] - c[0], y = p[1] - c[1]; return [c[0] + x * co - y * s, c[1] + x * s + y * co, p[2]]; };
+
+// ---------- the cat, from behind, sitting (metres, y up, origin between the hind feet) ----------
+function catShape(P) {
+  const HC = [P.hx || 0, 0.262], NECK = [0, 0.205], tilt = P.tilt || 0;
+  const head = (x, y, s) => rot([HC[0] + x, HC[1] + y, s], NECK, tilt);
+  const ear = (sd, tw) => {
+    const base = [HC[0] + sd * 0.086, HC[1] + 0.036];
+    return [[sd * 0.086, 0.036], [sd * 0.078, 0.112, 1], [sd * 0.026, 0.066]]
+      .map(p => rot(rot([HC[0] + p[0], HC[1] + p[1], p[2]], base, tw), NECK, tilt));
+  };
+  const pts = [
+    [0, 0.0], [0.075, 0.003], [0.112, 0.024], [0.124, 0.064], [0.116, 0.108], [0.094, 0.146], [0.07, 0.174], [0.058, 0.196],
+    head(0.074, -0.044), head(0.1, -0.014), head(0.103, 0.014), head(0.094, 0.034),
+    ...ear(1, P.earR || 0),
+    head(0.0, 0.07),
+    ...ear(-1, P.earL || 0).reverse(),
+    head(-0.094, 0.034), head(-0.103, 0.014), head(-0.1, -0.014), head(-0.074, -0.044),
+    [-0.058, 0.196], [-0.07, 0.174], [-0.094, 0.146], [-0.116, 0.108], [-0.124, 0.064], [-0.112, 0.024], [-0.075, 0.003]
+  ];
+  const tw = P.tail || 0;
+  const tail = [[0.06, 0.012], [0.15, 0.006], [0.2 + 0.008 * tw, 0.03], [0.205 + 0.02 * tw, 0.072 + 0.012 * tw], [0.188 + 0.03 * tw, 0.098 + 0.01 * tw]];
+  // the right foreleg comes out from behind the chest: shoulder, elbow, wrist, then the paw
+  const pw = P.paw || 0, tap = P.tap || 0, limbs = [];
+  if (pw > 0.002) {
+    const S = [0.07, 0.15], E = [lerp(0.08, 0.142, pw), lerp(0.1, 0.205, pw) - 0.012 * tap], Wr = [lerp(0.085, 0.152, pw) + 0.006 * tap, lerp(0.07, 0.292, pw) - 0.042 * tap];
+    const seg = [[S, 0.03], [E, 0.024], [Wr, 0.018]], L = [], R = [];
+    for (let i = 0; i < 3; i++) {
+      const a = seg[Math.max(0, i - 1)][0], b = seg[Math.min(2, i + 1)][0], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+      const [p, w] = seg[i];
+      L.push([p[0] - dy / l * w, p[1] + dx / l * w]); R.push([p[0] + dy / l * w, p[1] - dx / l * w]);
+    }
+    const d = [Wr[0] - E[0], Wr[1] - E[1]], dl = Math.hypot(d[0], d[1]) || 1;
+    const pc = [Wr[0] + d[0] / dl * 0.02 + 0.004, Wr[1] + d[1] / dl * 0.02 - 0.004 * tap];
+    limbs.push({ poly: [...L, ...R.reverse()], paw: [pc[0], pc[1], 0.027, 0.022, Math.atan2(d[1], d[0]) - 0.2] });
+  }
+  return { pts, tail, limbs };
+}
+function catPath(S) {
+  const P = crPath(S.pts, true);
+  return P;
+}
+function drawCatShadow(g, S) {
+  g.fill(catPath(S));
+  g.lineWidth = 0.032; g.stroke(crPath(S.tail, false));
+  for (const L of S.limbs) { g.fill(crPath(L.poly, true)); const p = L.paw; g.beginPath(); g.ellipse(p[0], p[1], p[2], p[3], p[4], 0, TAU); g.fill(); }
+}
+function drawCatInk(g, S, k) {
+  const body = catPath(S);
+  g.fillStyle = `rgb(${INK})`; g.strokeStyle = `rgb(${INK})`;
+  g.fill(body);
+  g.lineWidth = 0.032; const tp = crPath(S.tail, false); g.stroke(tp);
+  for (const L of S.limbs) {
+    const lp = crPath(L.poly, true), p = L.paw;
+    lp.ellipse(p[0], p[1], p[2], p[3], p[4], 0, TAU);
+    g.fill(lp); strokeDry(g, lp, 2.4, k, 0.8);
+    g.strokeStyle = `rgb(${INK})`;
+  }
+  // the low sun on the back: a lighter, mottled wash on the crown and shoulders
+  g.save(); g.clip(body);
+  for (let i = 0; i < 9; i++) {
+    const x = -0.1 + 0.2 * hash(i * 13 + 4), y = 0.12 + 0.17 * hash(i * 7 + 9), r0 = 0.025 + 0.03 * hash(i * 3 + 1);
+    const rg = g.createRadialGradient(x, y, 0, x, y, r0);
+    rg.addColorStop(0, 'rgba(96,88,80,0.12)'); rg.addColorStop(1, 'rgba(96,88,80,0)');
+    g.fillStyle = rg; g.fillRect(x - r0, y - r0, 2 * r0, 2 * r0);
+  }
+  g.strokeStyle = 'rgba(128,118,104,0.16)'; g.lineWidth = 1.6 / k;
+  const hcx = S.pts[13][0];
+  g.beginPath();
+  for (let i = 0; i < 26; i++) {
+    const a = Math.PI * (0.3 + 0.4 * hash(i * 3 + 11)), rr = 0.04 + 0.03 * hash(i * 5 + 2);
+    const x = hcx + Math.cos(a) * rr, y = 0.262 + Math.sin(a) * rr * 0.8 - 0.012;
+    g.moveTo(x, y); g.quadraticCurveTo(x + 0.006, y - 0.01, x + 0.002 - 0.012 * Math.cos(a), y - 0.022);
+  }
+  for (let i = 0; i < 22; i++) {
+    const x = -0.07 + 0.14 * hash(i * 7 + 3), y = 0.15 + 0.035 * hash(i * 9 + 1);
+    g.moveTo(x, y); g.quadraticCurveTo(x + 0.004, y - 0.012, x - 0.002, y - 0.028);
+  }
+  g.stroke();
+  g.restore();
+  // dry edge and fur flicks
+  strokeDry(g, body, 3.2, k, 0.9);
+  const samp = crSample(S.pts, true, 6);
+  g.strokeStyle = `rgba(${INK},0.85)`; g.lineWidth = 1.1 / k;
+  g.beginPath();
+  for (let i = 0; i < samp.length; i++) {
+    const [x, y, nx, ny, seg] = samp[i];
+    if (y < 0.03) continue;
+    const h1 = hash(i * 7 + 1), h2 = hash(i * 13 + 5);
+    if (h1 < 0.35) continue;
+    const L = (2 + 5 * h2) / k, bend = (h1 - 0.6) * 0.8;
+    g.moveTo(x - nx * 0.5 / k, y - ny * 0.5 / k);
+    g.quadraticCurveTo(x + nx * L * 0.6 - ny * bend * L * 0.4, y + ny * L * 0.6 + nx * bend * L * 0.4, x + nx * L + ny * bend * L * 0.3, y + ny * L - nx * bend * L * 0.3);
+  }
+  g.stroke();
+}
+
+// ---------- the pilgrim, from behind: bamboo hat, long robe, a staff with a gourd ----------
+function walkerShape(P) {
+  const wv = P.wave || 0, sway = P.sway || 0;
+  const robe = [[-0.3, 0.03], [-0.275, 0.4], [-0.255, 0.8], [-0.265, 1.12], [-0.245, 1.35], [-0.165, 1.46], [-0.06, 1.52], [0.06, 1.52], [0.165, 1.46], [0.245, 1.35], [0.265, 1.12], [0.255, 0.8], [0.275, 0.4], [0.3, 0.03]];
+  const S = [0.2, 1.4];
+  const E = [lerp(0.3, 0.42, wv), lerp(1.14, 1.42, wv)];
+  const H = [lerp(0.36, 0.47, wv) + 0.03 * sway * wv, lerp(0.98, 1.74, wv)];
+  const ang = 0.035 + lerp(0, 0.26, wv) + 0.16 * sway * wv;                // staff lean from vertical
+  const sd = [Math.sin(ang), Math.cos(ang)];
+  const lo = lerp(0.98, 0.9, wv), hi = 0.72;
+  const staff = [[H[0] - sd[0] * lo, H[1] - sd[1] * lo], [H[0] + sd[0] * hi, H[1] + sd[1] * hi]];
+  // the sleeve slides back toward the elbow as the arm rises and hangs open below it
+  const fx = H[0] - E[0], fy = H[1] - E[1], fl = Math.hypot(fx, fy) || 1, nx = -fy / fl, ny = fx / fl;
+  const cuffF = lerp(0.86, 0.22, wv), C0 = [E[0] + fx * cuffF, E[1] + fy * cuffF];
+  const hang = lerp(0.05, 0.2, wv);
+  const sleeve = [[S[0] - 0.085, S[1] + 0.05], [S[0] + 0.07, S[1] + 0.035], [E[0] + nx * 0.075, E[1] + ny * 0.075],
+    [C0[0] + nx * 0.07, C0[1] + ny * 0.07], [C0[0] - nx * 0.07, C0[1] - ny * 0.07 - hang], [E[0] - 0.05, E[1] - 0.06 - hang * 0.6], [S[0] - 0.07, S[1] - 0.2]];
+  const forearm = [E, H];
+  return { robe, sleeve, forearm, hand: H, staff, sd, wv };
+}
+function hatPath() {
+  const P = new Path2D();
+  P.moveTo(-0.38, 1.652); P.quadraticCurveTo(-0.2, 1.616, 0, 1.622); P.quadraticCurveTo(0.2, 1.616, 0.38, 1.652);
+  P.quadraticCurveTo(0.21, 1.72, 0.04, 1.9); P.quadraticCurveTo(0, 1.912, -0.04, 1.9); P.quadraticCurveTo(-0.21, 1.72, -0.38, 1.652); P.closePath();
+  return P;
+}
+function gourdAt(S) { const [x, y] = S.staff[1]; return [x + 0.035 - S.sd[0] * 0.12, y - 0.13]; }
+function drawWalkerShadow(g, S) {
+  g.fill(crPath(S.robe, true)); g.fill(hatPath()); g.fill(crPath(S.sleeve, true));
+  g.lineWidth = 0.06; g.beginPath(); g.moveTo(...S.forearm[0]); g.lineTo(...S.forearm[1]); g.stroke();
+  g.beginPath(); g.ellipse(0, 1.585, 0.1, 0.06, 0, 0, TAU); g.fill();
+  g.lineWidth = 0.03; g.beginPath(); g.moveTo(...S.staff[0]); g.lineTo(...S.staff[1]); g.stroke();
+  const [gx, gy] = gourdAt(S); g.beginPath(); g.arc(gx, gy, 0.045, 0, TAU); g.arc(gx, gy + 0.065, 0.03, 0, TAU); g.fill();
+}
+function drawWalkerInk(g, S, k) {
+  // the robe: a sunlit indigo wash, darker toward the hem, ink at its edges
+  const robe = crPath(S.robe, true);
+  const lg = g.createLinearGradient(0, 1.52, 0, 0.2);
+  lg.addColorStop(0, 'rgba(120,128,142,0.96)'); lg.addColorStop(0.3, 'rgba(92,102,122,0.96)'); lg.addColorStop(1, 'rgba(60,68,86,0.97)');
+  g.fillStyle = lg; g.fill(robe);
+  g.save(); g.clip(robe);
+  g.globalCompositeOperation = 'multiply';                            // wash pooling
+  for (let i = 0; i < 7; i++) {
+    const x = -0.24 + 0.48 * hash(i * 31 + 7), y = 0.2 + 1.1 * hash(i * 17 + 3);
+    const rg = g.createRadialGradient(x, y, 0, x, y, 0.22);
+    rg.addColorStop(0, 'rgba(150,156,170,0.5)'); rg.addColorStop(1, 'rgba(150,156,170,0)');
+    g.fillStyle = rg; g.fillRect(x - 0.25, y - 0.25, 0.5, 0.5);
+  }
+  g.globalCompositeOperation = 'source-over';
+  g.strokeStyle = 'rgba(24,26,36,0.55)'; g.lineWidth = 2.2 / k;          // folds
+  for (const [x0, x1, y0] of [[-0.13, -0.17, 1.4], [0.04, 0.06, 1.3], [0.15, 0.2, 1.22], [-0.22, -0.25, 1.15], [-0.04, -0.08, 0.86]]) {
+    g.beginPath(); g.moveTo(x0, y0); g.bezierCurveTo(x0 + 0.03, y0 - 0.35, x1 - 0.02, 0.6, x1, 0.05); g.stroke();
+  }
+  g.fillStyle = 'rgba(36,36,44,0.78)'; g.fillRect(-0.4, 0.94, 0.8, 0.06);  // sash
+  g.restore();
+  g.strokeStyle = `rgba(${INK},0.8)`; g.lineWidth = 1.8 / k; g.stroke(robe);
+  strokeDry(g, robe, 3.4, k, 0.75);
+  // nape under the brim
+  g.fillStyle = 'rgba(26,22,20,0.95)'; g.beginPath(); g.ellipse(0, 1.585, 0.1, 0.06, 0, 0, TAU); g.fill();
+  // the staff, then the sleeve over it, then the hand on it
+  g.strokeStyle = `rgba(${INK},0.95)`; g.lineWidth = 0.028; g.beginPath(); g.moveTo(...S.staff[0]); g.lineTo(...S.staff[1]); g.stroke();
+  for (let i = 1; i < 6; i++) {                                         // bamboo nodes
+    const u = i / 6, x = lerp(S.staff[0][0], S.staff[1][0], u), y = lerp(S.staff[0][1], S.staff[1][1], u);
+    g.strokeStyle = 'rgba(150,140,120,0.7)'; g.lineWidth = 1.2 / k; g.beginPath(); g.moveTo(x - 0.016, y - 0.004); g.lineTo(x + 0.016, y + 0.004); g.stroke();
+  }
+  g.strokeStyle = `rgba(${INK},0.85)`; g.lineWidth = 0.062; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(...S.forearm[0]); g.lineTo(...S.forearm[1]); g.stroke();
+  g.strokeStyle = 'rgba(166,138,102,1)'; g.lineWidth = 0.052;
+  g.beginPath(); g.moveTo(...S.forearm[0]); g.lineTo(...S.forearm[1]); g.stroke(); g.lineCap = 'butt';
+  const sl = crPath(S.sleeve, true);
+  const sg = g.createLinearGradient(0, 1.5, 0, 0.9);
+  sg.addColorStop(0, 'rgba(112,120,136,0.97)'); sg.addColorStop(1, 'rgba(76,84,104,0.97)');
+  g.fillStyle = sg; g.fill(sl);
+  g.strokeStyle = `rgba(${INK},0.8)`; g.lineWidth = 1.8 / k; g.stroke(sl);
+  strokeDry(g, sl, 2.6, k, 0.6);
+  g.fillStyle = 'rgba(168,140,104,1)'; g.beginPath(); g.ellipse(S.hand[0], S.hand[1], 0.032, 0.038, 0, 0, TAU); g.fill();
+  g.strokeStyle = `rgba(${INK},0.7)`; g.lineWidth = 1.2 / k; g.stroke();
+  const [gx, gy] = gourdAt(S);
+  g.fillStyle = 'rgba(186,140,70,0.97)'; g.strokeStyle = `rgba(${INK},0.85)`; g.lineWidth = 1.6 / k;
+  g.beginPath(); g.arc(gx, gy, 0.045, 0, TAU); g.fill(); g.stroke();
+  g.beginPath(); g.arc(gx, gy + 0.065, 0.03, 0, TAU); g.fill(); g.stroke();
+  g.beginPath(); g.moveTo(gx, gy + 0.092); g.quadraticCurveTo(gx - 0.01, gy + 0.13, S.staff[1][0] - S.sd[0] * 0.06, S.staff[1][1] - 0.06); g.stroke();
+  // hat: an ochre wash, straw lines to the crown, a dark brim
+  const hat = hatPath();
+  const hg = g.createLinearGradient(0, 1.9, 0, 1.62);
+  hg.addColorStop(0, 'rgba(210,180,122,0.98)'); hg.addColorStop(1, 'rgba(168,134,84,0.98)');
+  g.fillStyle = hg; g.fill(hat);
+  g.save(); g.clip(hat);
+  g.strokeStyle = 'rgba(112,84,46,0.45)'; g.lineWidth = 1.2 / k;
+  for (let i = 0; i <= 18; i++) { const x = -0.38 + 0.76 * i / 18; g.beginPath(); g.moveTo(0, 1.91); g.lineTo(x, 1.6); g.stroke(); }
+  g.strokeStyle = 'rgba(112,84,46,0.3)';
+  for (const y of [1.69, 1.76, 1.83]) { const hw = 0.38 * (1.905 - y) / 0.25; g.beginPath(); g.moveTo(-hw, y - 0.01); g.quadraticCurveTo(0, y - 0.03, hw, y - 0.01); g.stroke(); }
+  g.restore();
+  g.strokeStyle = `rgba(${INK},0.92)`; g.lineWidth = 2.8 / k;
+  g.beginPath(); g.moveTo(-0.38, 1.652); g.quadraticCurveTo(-0.2, 1.616, 0, 1.622); g.quadraticCurveTo(0.2, 1.616, 0.38, 1.652); g.stroke();
+  strokeDry(g, hat, 2.2, k, 0.5);
+}
+
+function catPose(t) {
+  const P = { earL: 0, earR: 0, tilt: 0, hx: 0, paw: 0, tap: 0, tail: 0 };
+  P.earR = 0.32 * Math.sin(Math.PI * clamp((t - 2.4) / 0.32, 0, 1)) + 0.28 * Math.sin(Math.PI * clamp((t - 26.8) / 0.3, 0, 1));
+  P.earL = -0.22 * Math.sin(Math.PI * clamp((t - 3.0) / 0.28, 0, 1));
+  P.tilt = 0.05 * Math.sin(TAU * t / DUR) - 0.07 * (sst(28.7, 29.4, t) - sst(33.6, 34.8, t));
+  P.paw = s5((t - 29.3) / 0.55) * (1 - s5((t - 33.3) / 0.9));
+  const tp = (t0) => Math.pow(Math.sin(Math.PI * clamp((t - t0 + 0.09) / 0.32, 0, 1)), 2);
+  P.tap = tp(30.0) + 0.8 * tp(30.833);
+  P.tail = Math.sin(TAU * t / DUR * 4);
+  return P;
+}
+function walkerPose(t) { const w = s5((t - 15.1) / 1.2) * (1 - s5((t - 18.6) / 1.1)); return { wave: w, sway: Math.sin((t - 15.4) * 4.2) }; }
+
+// ---------- the boulder under the cat, and the pine (sprites: metres at a fixed scale) ----------
+const RK = 450;                                          // px per metre in the rock sprite
+const [rockC, rockG] = layer(Math.round(2.6 * RK), Math.round(2.8 * RK));
+const ROCK_OX = 1.45 * RK, ROCK_OY = 0.12 * RK;          // sprite px of the local origin (cat's seat)
+(function () {
+  const g = rockG, r = rng(808);
+  resetCtx(g);
+  const top = x => {                                     // the far edge of the boulder (local metres)
+    const flat = -0.012 * Math.pow(x / 0.16, 2);
+    const fall = x < 0 ? -0.55 * Math.pow(Math.max(0, -x - 0.12) / 1.1, 1.5) : -0.8 * Math.pow(Math.max(0, x - 0.18) / 0.9, 1.6);
+    return Math.max(flat, -0.04) + fall + 0.02 * (fbm(x * 3 + 4, 2, 512, 512, 3) - 0.5);
+  };
+  const X = x => ROCK_OX + x * RK, Y = y => ROCK_OY - y * RK;
+  const shape = new Path2D();
+  shape.moveTo(X(-1.45), Y(-2.6));
+  for (let x = -1.45; x <= 1.15; x += 0.01) shape.lineTo(X(x), Y(top(x)));
+  shape.lineTo(X(1.15), Y(-2.6)); shape.closePath();
+  g.save(); g.clip(shape);
+  // graded wash: the sunlit top plane, darkening down the face
+  const lg = g.createLinearGradient(0, Y(0.02), 0, Y(-1.1));
+  lg.addColorStop(0, 'rgba(158,150,136,0.62)'); lg.addColorStop(0.14, 'rgba(120,112,102,0.72)'); lg.addColorStop(0.55, 'rgba(74,70,64,0.86)'); lg.addColorStop(1, 'rgba(38,36,34,0.96)');
+  g.fillStyle = lg; g.fillRect(0, 0, rockC.width, rockC.height);
+  // granulation
+  for (let i = 0; i < 1400; i++) {
+    const x = -1.4 + r() * 2.5, y = top(x) - r() * 1.1, rr = 1.2 + r() * 3.5, dark = r() < 0.6;
+    g.fillStyle = dark ? `rgba(${INK},${0.08 + 0.12 * r()})` : `rgba(210,200,184,${0.08 + 0.1 * r()})`;
+    g.beginPath(); g.ellipse(X(x), Y(y), rr, rr * (0.5 + 0.4 * r()), r() * 3, 0, TAU); g.fill();
+  }
+  // texture strokes that follow the form: long, curved, dry
+  g.strokeStyle = `rgb(${INK})`; g.lineCap = 'round';
+  for (let i = 0; i < 46; i++) {
+    const x = -1.38 + r() * 2.45, y0 = top(x) - 0.03 - r() * 0.22, len = 0.2 + r() * 0.5;
+    const side = x < 0.05 ? -1 : 1, bend = side * (0.06 + r() * 0.18);
+    const pts = curvePts([X(x), Y(y0)], [X(x + bend * 0.15), Y(y0 - len * 0.35)], [X(x + bend * 0.65), Y(y0 - len * 0.72)], [X(x + bend), Y(y0 - len)], 40);
+    bristle(g, pts, 8 + r() * 14, 0.55, r, 7);
+  }
+  // ledges: contours running along the face
+  for (let j = 0; j < 4; j++) {
+    const off = 0.2 + j * 0.2 + r() * 0.08, x0 = -1.3 + r() * 0.5, x1 = 0.5 + r() * 0.55, xm = (x0 + x1) / 2;
+    const pts = curvePts([X(x0), Y(top(x0) - off)], [X(x0 + (x1 - x0) * 0.33), Y(top(xm) - off - 0.04)], [X(x0 + (x1 - x0) * 0.66), Y(top(xm) - off + 0.02)], [X(x1), Y(top(x1) - off)], 60);
+    bristle(g, pts, 7, 0.4, r, 5);
+  }
+  g.lineCap = 'butt';
+  g.restore();
+  // the edge: one wet stroke of varying weight
+  for (let x = -1.45; x < 1.15; x += 0.012) {
+    const w = 2.5 + 7 * fbm(x * 4, 5, 512, 512, 2);
+    g.strokeStyle = `rgba(${INK},0.88)`; g.lineWidth = w; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(X(x), Y(top(x))); g.lineTo(X(x + 0.013), Y(top(x + 0.013))); g.stroke();
+  }
+  // moss dots: dark horizontal dabs in small clusters along the edge
+  for (let c = 0; c < 16; c++) {
+    const cx = -1.3 + r() * 2.35;
+    if (Math.abs(cx + 0.0) < 0.16) continue;                       // keep the seat clear
+    const n = 3 + Math.floor(r() * 5);
+    for (let i = 0; i < n; i++) {
+      const x = cx + (r() - 0.5) * 0.1, y = top(x) + 0.004 - r() * 0.03;
+      g.fillStyle = `rgba(${INK},${0.7 + 0.3 * r()})`;
+      g.beginPath(); g.ellipse(X(x), Y(y), (0.008 + r() * 0.01) * RK, (0.004 + r() * 0.004) * RK, (r() - 0.5) * 0.4, 0, TAU); g.fill();
+    }
+  }
+})();
+const PK = 380;
+const [pineC, pineG] = layer(Math.round(3.2 * PK), Math.round(3.6 * PK));
+const PINE_OX = 0.5 * PK, PINE_OY = 3.4 * PK;            // sprite px of the root
+(function () {
+  const g = pineG, r = rng(5150);
+  resetCtx(g);
+  const X = x => PINE_OX + x * PK, Y = y => PINE_OY - y * PK;
+  // trunk: a leaning S, several dry passes
+  const trunk = [[0, 0], [0.12, 0.6], [0.05, 1.2], [0.25, 1.75], [0.55, 2.2], [0.95, 2.45]];
+  for (let pass = 0; pass < 7; pass++) {
+    const P = crPath(trunk.map(([x, y], i) => [X(x + (r() - 0.5) * 0.02), Y(y), 0]), false);
+    g.strokeStyle = `rgba(${INK},${0.35 + 0.1 * r()})`; g.lineWidth = (0.11 - pass * 0.01) * PK; g.stroke(P);
+  }
+  const tp = crPath(trunk.map(([x, y]) => [X(x), Y(y)]), false);
+  DRY.setTransform(new DOMMatrix()); g.strokeStyle = DRY; g.lineWidth = 0.13 * PK; g.stroke(tp);
+  // bark scales
+  for (let i = 0; i < 70; i++) {
+    const u = r(), seg = Math.min(trunk.length - 2, Math.floor(u * (trunk.length - 1))), f = u * (trunk.length - 1) - seg;
+    const x = lerp(trunk[seg][0], trunk[seg + 1][0], f) + (r() - 0.5) * 0.06, y = lerp(trunk[seg][1], trunk[seg + 1][1], f);
+    g.strokeStyle = `rgba(230,220,200,${0.25 + 0.2 * r()})`; g.lineWidth = 1.5;
+    g.beginPath(); g.arc(X(x), Y(y), 4 + r() * 5, Math.PI * 0.1, Math.PI * 0.9); g.stroke();
+  }
+  // branches with flat pads of needles
+  const branches = [[[0.06, 1.15], [0.35, 1.25], [0.62, 1.12], [0.85, 1.18]], [[0.3, 1.85], [0.6, 1.95], [0.9, 1.85], [1.12, 1.95]], [[0.7, 2.3], [0.86, 2.5], [1.05, 2.45], [1.22, 2.55]]];
+  for (const br of branches) {
+    const P = crPath(br.map(([x, y]) => [X(x), Y(y)]), false);
+    g.strokeStyle = `rgba(${INK},0.8)`; g.lineWidth = 0.035 * PK; g.stroke(P);
+    g.strokeStyle = DRY; g.lineWidth = 0.045 * PK; g.stroke(P);
+  }
+  const pads = [[0.42, 1.3, 0.34], [0.78, 1.22, 0.3], [0.7, 2.02, 0.4], [1.05, 1.98, 0.3], [0.95, 2.6, 0.42], [1.22, 2.62, 0.28], [0.35, 2.3, 0.26]];
+  for (const [px, py, pw] of pads) {
+    for (let j = 0; j < 46; j++) {                        // needle wheels: little fans of strokes
+      const cx = px + (r() - 0.5) * pw, cy = py + (r() - 0.5) * pw * 0.22, R = (0.05 + r() * 0.05) * PK;
+      g.strokeStyle = `rgba(${INK},${0.35 + 0.35 * r()})`; g.lineWidth = 1.3;
+      g.beginPath();
+      for (let a = 0; a < 9; a++) { const th = Math.PI * (1.05 + a / 8 * 0.9) + (r() - 0.5) * 0.1; g.moveTo(X(cx), Y(cy)); g.lineTo(X(cx) + Math.cos(th) * R, Y(cy) + Math.sin(th) * R * 0.75); }
+      g.stroke();
+    }
+    g.fillStyle = 'rgba(40,48,44,0.18)'; g.beginPath(); g.ellipse(X(px), Y(py) - 0.02 * PK, pw * 0.55 * PK, pw * 0.13 * PK, 0, 0, TAU); g.fill();
+  }
+})();
+
+// ---------- per-frame buffers ----------
+const [mistC, mistG] = layer(W / 2, H / 2);
+const [denC, denG] = layer(W / 2, H / 2);
+const [shC, shG] = layer(W / 2, H / 2);
+const [litC, litG] = layer(W / 2, H / 2);
+const [gloC, gloG] = layer(W / 2, H / 2);
+const [mskC, mskG] = layer(W / 2, H / 2);
+
+function drawWall(g, C, t, scale, sheets) {
+  const k = F / (DW - C[2]) * scale;                      // px per metre on this buffer
+  const ox = (CX - F * C[0] / (DW - C[2])) * scale, oy = (CY + F * C[1] / (DW - C[2])) * scale;  // wall point (0,0)
+  const top = oy - FOG_TOP * k, th = FOG_H * k;
+  for (const [img, wm, dir] of sheets) {
+    const tw = wm * k, drift = dir * (t / DUR) * tw;
+    const x0 = ((ox + drift) % tw + tw) % tw - tw;
+    for (let x = x0; x < W * scale; x += tw) g.drawImage(img, x, top, tw + 0.5, th);
+  }
+  if (top + th < H * scale) { g.fillStyle = '#fff'; g.fillRect(0, top + th - 1, W * scale, H * scale - top - th + 1); }
+}
+
+window.renderFrame = function (time) {
+  const t = ((time % DUR) + DUR) % DUR;
+  const C = camAt(t);
+  resetCtx(ctx);
+  ctx.drawImage(farC, 0, 0);
+
+  // the light on the fog: the glory, sharpening at the climax
+  const bloom = sst(29.95, 30.9, t) * (1 - sst(34.5, 38.5, t));
+  resetCtx(gloG); gloG.drawImage(litSoft, 0, 0);
+  if (bloom > 0.001) { gloG.globalAlpha = bloom; gloG.drawImage(litSharp, 0, 0); gloG.globalAlpha = 1; }
+  resetCtx(mskG); mskG.clearRect(0, 0, W / 2, H / 2); drawWall(mskG, C, t, 0.5, CROWN_SHEETS);
+  gloG.globalCompositeOperation = 'destination-in'; gloG.drawImage(mskC, 0, 0);
+  resetCtx(litG); litG.drawImage(litPlain, 0, 0); litG.drawImage(gloC, 0, 0);
+  // fog: painted modelling in RGB, density in A, on a half-res buffer
+  resetCtx(mistG); mistG.clearRect(0, 0, W / 2, H / 2);
+  drawWall(mistG, C, t, 0.5, FOG_SHEETS);
+  resetCtx(denG); denG.clearRect(0, 0, W / 2, H / 2); denG.drawImage(mistC, 0, 0);
+  mistG.globalCompositeOperation = 'multiply'; mistG.drawImage(litC, 0, 0);
+  mistG.globalCompositeOperation = 'destination-in'; mistG.drawImage(denC, 0, 0);
+  resetCtx(mistG);
+  ctx.drawImage(mistC, 0, 0, W, H);
+
+  // shadows on the wall, at half res, softened, masked by the fog
+  resetCtx(shG); shG.clearRect(0, 0, W / 2, H / 2);
+  shG.fillStyle = '#000'; shG.strokeStyle = '#000';
+  let [sx, sy, k] = shadowOrigin(CAT, C);
+  shG.setTransform(k * 0.5, 0, 0, -k * 0.5, sx * 0.5, sy * 0.5); drawCatShadow(shG, catShape(catPose(t)));
+  [sx, sy, k] = shadowOrigin(WALKER, C);
+  shG.setTransform(k * 0.5, 0, 0, -k * 0.5, sx * 0.5, sy * 0.5); drawWalkerShadow(shG, walkerShape(walkerPose(t)));
+  resetCtx(shG);
+  shG.globalCompositeOperation = 'destination-in'; shG.drawImage(denC, 0, 0);
+  shG.globalCompositeOperation = 'source-in'; shG.fillStyle = 'rgb(70,78,98)'; shG.fillRect(0, 0, W / 2, H / 2);
+  resetCtx(ctx);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.filter = 'blur(2.5px)';
+  ctx.globalAlpha = 0.5;
+  ctx.drawImage(shC, 0, 0, W, H);
+  resetCtx(ctx);
+
+  // pine, boulder, cat, walker
+  let [px, py, pk] = proj(PINE, C);
+  ctx.drawImage(pineC, px - PINE_OX * pk / PK, py - PINE_OY * pk / PK, pineC.width * pk / PK, pineC.height * pk / PK);
+  [px, py, pk] = proj(ROCK, C);
+  ctx.drawImage(rockC, px - ROCK_OX * pk / RK, py - ROCK_OY * pk / RK, rockC.width * pk / RK, rockC.height * pk / RK);
+  const [cx, cy, ck] = proj(CAT, C);
+  ctx.setTransform(ck, 0, 0, -ck, cx, cy); drawCatInk(ctx, catShape(catPose(t)), ck);
+  resetCtx(ctx);
+  if (WALKER[2] - C[2] > 0.3) {
+    const [wx, wy, wk] = proj(WALKER, C);
+    ctx.setTransform(wk, 0, 0, -wk, wx, wy); drawWalkerInk(ctx, walkerShape(walkerPose(t)), wk);
+    resetCtx(ctx);
+  }
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.drawImage(paperC, 0, 0);
+  resetCtx(ctx);
+  return cvs.toDataURL('image/png');
+};
+window.ready = true;
+})();
+
+
+    // Wrap initAudio to expose variables to window after creation
+    if (typeof initAudio === 'function') {
+      const _originalInitAudio = initAudio;
+      initAudio = async function() {
+        await _originalInitAudio();
+        // Expose parts/loops to window (various naming conventions)
+        // Standard *Part naming
+        if (typeof bassPart !== 'undefined') window.bassPart = bassPart;
+        if (typeof leadPart !== 'undefined') window.leadPart = leadPart;
+        if (typeof drumPart !== 'undefined') window.drumPart = drumPart;
+        if (typeof arpPart !== 'undefined') window.arpPart = arpPart;
+        if (typeof padPart !== 'undefined') window.padPart = padPart;
+        if (typeof kickPart !== 'undefined') window.kickPart = kickPart;
+        if (typeof snarePart !== 'undefined') window.snarePart = snarePart;
+        if (typeof hihatPart !== 'undefined') window.hihatPart = hihatPart;
+        if (typeof chordPart !== 'undefined') window.chordPart = chordPart;
+        if (typeof melodyPart !== 'undefined') window.melodyPart = melodyPart;
+        if (typeof synthPart !== 'undefined') window.synthPart = synthPart;
+        // Standard *Loop naming
+        if (typeof bassLoop !== 'undefined') window.bassLoop = bassLoop;
+        if (typeof drumLoop !== 'undefined') window.drumLoop = drumLoop;
+        if (typeof arpLoop !== 'undefined') window.arpLoop = arpLoop;
+        if (typeof padLoop !== 'undefined') window.padLoop = padLoop;
+        if (typeof mainLoop !== 'undefined') window.mainLoop = mainLoop;
+        // loop* naming convention (e.g., loopKick, loopBass)
+        if (typeof loopKick !== 'undefined') window.loopKick = loopKick;
+        if (typeof loopSnare !== 'undefined') window.loopSnare = loopSnare;
+        if (typeof loopBass !== 'undefined') window.loopBass = loopBass;
+        if (typeof loopPad !== 'undefined') window.loopPad = loopPad;
+        if (typeof loopArp !== 'undefined') window.loopArp = loopArp;
+        if (typeof loopArpLow !== 'undefined') window.loopArpLow = loopArpLow;
+        if (typeof loopArpHigh !== 'undefined') window.loopArpHigh = loopArpHigh;
+        if (typeof loopHihat !== 'undefined') window.loopHihat = loopHihat;
+        if (typeof loopChord !== 'undefined') window.loopChord = loopChord;
+        if (typeof loopMelody !== 'undefined') window.loopMelody = loopMelody;
+        // Expose synths
+        if (typeof bassSynth !== 'undefined') window.bassSynth = bassSynth;
+        if (typeof leadSynth !== 'undefined') window.leadSynth = leadSynth;
+        if (typeof padSynth !== 'undefined') window.padSynth = padSynth;
+        if (typeof arpSynth !== 'undefined') window.arpSynth = arpSynth;
+        if (typeof arpLowSynth !== 'undefined') window.arpLowSynth = arpLowSynth;
+        if (typeof arpHighSynth !== 'undefined') window.arpHighSynth = arpHighSynth;
+        if (typeof kickSynth !== 'undefined') window.kickSynth = kickSynth;
+        if (typeof snareSynth !== 'undefined') window.snareSynth = snareSynth;
+        if (typeof drumSynth !== 'undefined') window.drumSynth = drumSynth;
+        if (typeof hihatSynth !== 'undefined') window.hihatSynth = hihatSynth;
+        // Volume controls and master effects (critical for audio capture)
+        if (typeof vols !== 'undefined') window.vols = vols;
+        if (typeof masterFilter !== 'undefined') window.masterFilter = masterFilter;
+        if (typeof masterReverb !== 'undefined') window.masterReverb = masterReverb;
+        if (typeof masterComp !== 'undefined') window.masterComp = masterComp;
+        if (typeof masterDelay !== 'undefined') window.masterDelay = masterDelay;
+      };
+    }
+  
+</script>
+
+    <script id="html-import-audio-capture">
+      // Store duration for offline render
+      window.audioDuration = 40;
+
+      // Create initToneJsEngine wrapper for offline audio capture
+      // This initializes audio and starts all parts for offline rendering
+      // Accepts optional offlineTransport for Tone.Offline compatibility
+      window.initToneJsEngine = async function(offlineTransport) {
+        // Initialize audio — creates instruments, parts, and schedules song structure
+        // Inside Tone.Offline, Tone.Transport resolves to the offline transport,
+        // so setupSongStructure() events are correctly placed on the offline transport
+        if (typeof initAudio === 'function') {
+          await initAudio();
+        }
+
+        // Stop all parts that may have been started in initAudio
+        const partVars = ['bassPart', 'leadPart', 'drumPart', 'arpPart', 'padPart', 'kickPart', 'snarePart', 'hihatPart', 'chordPart', 'melodyPart', 'synthPart'];
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+
+        // Now start all parts at a consistent offset
+        const startOffset = 0.05; // 50ms offset for safety
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+
+        // Also start any loops (both *Loop and loop* naming conventions)
+        const loopVars = [
+          'bassLoop', 'drumLoop', 'arpLoop', 'padLoop', 'mainLoop',
+          'loopKick', 'loopSnare', 'loopBass', 'loopPad', 'loopArp',
+          'loopArpLow', 'loopArpHigh', 'loopHihat', 'loopChord', 'loopMelody'
+        ];
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+      };
+    </script>
+    <script id="auto-start-script">
+      window.addEventListener('load', async () => {
+        await new Promise(r => setTimeout(r, 500));
+        const startBtn = document.getElementById('startBtn') ||
+                        document.querySelector('.btn-start') ||
+                        document.querySelector('.btn-engage') ||
+                        document.querySelector('.cyber-btn') ||
+                        document.querySelector('button[onclick]') ||
+                        document.querySelector('button');
+        if (startBtn) {
+          console.log('🎵 Auto-starting audio...');
+          startBtn.click();
+          document.body.classList.add('auto-started');
+
+          // Wait for audio to actually start before signaling ready
+          // The click handler is async, so we need to wait for isPlaying to become true
+          await new Promise(resolve => {
+            const checkPlaying = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                resolve();
+              } else {
+                setTimeout(checkPlaying, 50);
+              }
+            };
+            // Start checking, but also set a max timeout of 3 seconds
+            const timeout = setTimeout(() => resolve(), 3000);
+            const check = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                clearTimeout(timeout);
+                resolve();
+              } else {
+                setTimeout(check, 50);
+              }
+            };
+            check();
+          });
+        }
+        
+      });
+      // DURATION: 40
+    </script>
+  
+
+        <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+        <div id="audio-controls"><button id="audio-toggle">▶ Play</button></div>
+<script id="clawed-strudel-bootstrap" type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 72\\n// DURATION: 40\\n// D gong pentatonic (D E F# A B). 12 bars of 3.33 s. A plucked qin and a singing bowl over a fog pad.\\n// The bowl sounds when the halo is first seen (bar 1), when the pilgrim lifts his staff (bar 6),\\n// and at the climax on the bar-10 downbeat (30 s), when the cat taps its haloed shadow. Silent by 39.5 s.\\nconst win = (t, len, p) => p.compress(t / 12, (t + len) / 12).slow(12)\\nconst qin = (p, g) => stack(\\n  p.s(\\\"triangle\\\").attack(0.003).decay(0.5).sustain(0).release(0.35).lpf(2300).gain(g),\\n  p.add(note(12)).s(\\\"sine\\\").attack(0.002).decay(0.12).sustain(0).release(0.1).gain(g * 0.24)\\n).room(0.3).roomsize(2.4)\\nconst bowl = (p, d, g) => stack(\\n  p.s(\\\"sine\\\").attack(0.012).decay(d).sustain(0).release(0.9).fm(0.7).fmh(2.76).gain(g),\\n  p.add(note(12)).s(\\\"sine\\\").attack(0.006).decay(d * 0.45).sustain(0).release(0.45).gain(g * 0.2)\\n).lpf(4600).room(0.45).roomsize(4.5)\\nconst pad = (p, f, g) => stack(p, p.add(note(0.08)), p.add(note(-0.08))).s(\\\"sawtooth\\\").lpf(f).lpq(0.5)\\n  .attack(1.3).decay(0.6).sustain(0.85).release(1.4).gain(g).room(0.35).roomsize(3)\\nconst low = (p, f, g) => stack(p.s(\\\"triangle\\\").lpf(f).gain(g), p.s(\\\"sine\\\").gain(g * 0.5))\\n  .attack(0.08).decay(0.8).sustain(0.6).release(1.1)\\n$: stack(\\n  win(0, 1, qin(note(\\\"~ ~ a4 ~ d5 ~ e5 ~\\\"), 0.4)),\\n  win(1, 1, qin(note(\\\"~ ~ b4 ~ a4 ~ ~ ~\\\"), 0.38)),\\n  win(2, 1, qin(note(\\\"d5 ~ b4 ~ a4 ~ f#4 ~\\\"), 0.36)),\\n  win(3, 1, qin(note(\\\"e4 ~ ~ ~ d4 ~ ~ ~\\\"), 0.36)),\\n  win(4, 1, qin(note(\\\"a3 ~ d4 ~ e4 ~ ~ ~\\\"), 0.42)),\\n  win(5, 1, qin(note(\\\"f#4 ~ e4 ~ d4 ~ ~ ~\\\"), 0.4)),\\n  win(6, 1, qin(note(\\\"~ ~ a3 ~ b3 ~ ~ ~\\\"), 0.38)),\\n  win(7, 1, qin(note(\\\"d4 ~ e4 ~ f#4 ~ a4 ~\\\"), 0.36)),\\n  win(8, 1, qin(note(\\\"b4 ~ a4 ~ d5 e5 f#5 a5\\\"), 0.36)),\\n  win(9, 1, qin(note(\\\"~ ~ a5 ~ ~ ~ ~ ~\\\"), 0.32)),\\n  win(10, 1, qin(note(\\\"f#5 ~ e5 ~ d5 ~ ~ ~\\\"), 0.34)),\\n  win(11, 0.5, qin(note(\\\"a4 ~ ~ ~\\\"), 0.32))\\n)\\n$: stack(\\n  win(0, 1, bowl(note(\\\"[d5,a5]\\\"), 2.6, 0.14)),\\n  win(5, 1, bowl(note(\\\"[a4,e5]\\\"), 2.6, 0.14)),\\n  win(9, 1, bowl(note(\\\"[d5,a5,e6] ~ [a5,f#6] ~ ~ ~ ~ ~\\\"), 2.8, 0.17)),\\n  win(10, 1, bowl(note(\\\"~ ~ ~ ~ d6 ~ ~ ~\\\"), 2.2, 0.1))\\n)\\n$: stack(\\n  win(0, 4, pad(note(\\\"[d3,a3,e4]\\\"), 620, 0.1)),\\n  win(4, 2, pad(note(\\\"[a2,e3,b3]\\\"), 700, 0.1)),\\n  win(6, 3, pad(note(\\\"[d3,a3,e4]\\\"), 900, 0.1)),\\n  win(9, 1.5, pad(note(\\\"[d3,a3,e4,f#4,b4]\\\"), 2100, 0.108).attack(0.08)),\\n  win(10.5, 1.05, pad(note(\\\"[d3,a3,e4]\\\"), 780, 0.096).release(0.8))\\n)\\n$: stack(\\n  win(0, 4, low(note(\\\"d2\\\"), 300, 0.18)),\\n  win(4, 2, low(note(\\\"a1\\\"), 320, 0.19)),\\n  win(6, 3, low(note(\\\"d2\\\"), 340, 0.19)),\\n  win(9, 1.5, low(note(\\\"[d1,d2]\\\"), 420, 0.26).attack(0.01)),\\n  win(10.5, 1.05, low(note(\\\"d2\\\"), 300, 0.17).release(0.8))\\n)\\n\",\"bpm\":72,\"durationSec\":40,\"renderDurationSec\":40,\"cps\":0.3,\"cycles\":12,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+<script id="live-loop">
+(() => {
+  const start = performance.now()
+  const tick = async () => {
+    const seconds = window.__strudelVizTime?.() ?? (performance.now() - start) / 1000
+    await window.renderFrame(seconds % (window.audioDuration || 60))
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+})()
+</script>
+</body>
+</html>

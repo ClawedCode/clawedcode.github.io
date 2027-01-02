@@ -1,0 +1,1106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Other Bank</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#1b2031}canvas{display:block;width:100vw;height:100vh}</style>
+
+    <style id="render-900x900-expand">
+      .max-w-xs, .max-w-sm, .max-w-md, .max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, .max-w-4xl, .max-w-5xl,
+      .cyber-panel, .glass-panel, .interactive-layer, [class*="panel"] {
+        max-width: none !important;
+        width: 100% !important;
+      }
+      html, body {
+        width: 900px;
+        height: 900px;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+    </style>
+  
+</head>
+<body>
+<canvas width="900" height="900" aria-label="A winter crossing in ink and gold"></canvas>
+<script>
+// DURATION: 36
+(() => {
+  'use strict';
+  const DURATION = 36;
+  const N = 900;
+  const canvas = document.querySelector('canvas');
+  const ink = canvas.getContext('2d', {alpha:false});
+  const PI = Math.PI;
+  const TAU = 2 * PI;
+  const {sin, cos, hypot, min, max, floor, exp} = Math;
+  const mix = (a,b,u) => a + (b-a)*u;
+  const clamp = (x,a=0,b=1) => max(a,min(b,x));
+  const ease = (a,b,t) => {
+    const u = clamp((t-a)/(b-a));
+    return u*u*(3-2*u);
+  };
+  const wrap = (x,n) => ((x%n)+n)%n;
+  function seeded(seed) {
+    return () => {
+      seed = (Math.imul(1664525,seed)+1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+  }
+  function layer(w=N,h=N) {
+    const c = document.createElement('canvas');
+    c.width=w;
+    c.height=h;
+    return c.getContext('2d');
+  }
+  function shape(g,fill,points) {
+    g.beginPath();
+    points.forEach(([x,y],i) => i ? g.lineTo(x,y) : g.moveTo(x,y));
+    g.closePath();
+    g.fillStyle=fill;
+    g.fill();
+  }
+  function carve(g,color,w,points) {
+    g.beginPath();
+    points.forEach(([x,y],i) => i ? g.lineTo(x,y) : g.moveTo(x,y));
+    g.strokeStyle=color;
+    g.lineWidth=w;
+    g.stroke();
+  }
+  function oval(g,x,y,rx,ry,color,angle=0) {
+    g.beginPath();
+    g.ellipse(x,y,rx,ry,angle,0,TAU);
+    g.fillStyle=color;
+    g.fill();
+  }
+  function stamp(g,color,data) {
+    g.fillStyle=color;
+    g.fill(new Path2D(data));
+  }
+  function glow(g,x,y,r,alpha) {
+    if (alpha<.002) return;
+    const grad=g.createRadialGradient(x,y,0,x,y,r);
+    grad.addColorStop(0,'rgba(255,207,122,'+(alpha*.84)+')');
+    grad.addColorStop(.24,'rgba(255,178,90,'+(alpha*.44)+')');
+    grad.addColorStop(.65,'rgba(230,117,68,'+(alpha*.12)+')');
+    grad.addColorStop(1,'rgba(228,103,53,0)');
+    g.fillStyle=grad;
+    g.fillRect(x-r,y-r,2*r,2*r);
+  }
+
+  const rand=seeded(591215);
+  const grain=layer();
+  const fibers=grain.createImageData(N,N);
+  for(let i=0;i<fibers.data.length;i+=4) {
+    const u=rand();
+    const v=u>.49?240:24;
+    fibers.data[i]=v+6;
+    fibers.data[i+1]=v;
+    fibers.data[i+2]=v-2;
+    fibers.data[i+3]=floor(18*(.2+rand()*.8));
+  }
+  grain.putImageData(fibers,0,0);
+  for(let i=0;i<3400;i++) {
+    const x=rand()*N,y=rand()*N,l=1+rand()*8;
+    carve(grain,rand()>.5?'#ffe3bf19':'#110d2618',.38+rand()*.48,[[x,y],[x+l,y+rand()-.5]]);
+  }
+
+  // Each ridge is a separate printing block. Short, irregular cuts leave the
+  // stock showing through like gouge marks rather than screen-space snowfall.
+  function ridge(g,points,top,bottom,cut,seed,base) {
+    const r=seeded(seed);
+    const line=[];
+    for(let i=0;i<points.length-1;i++) {
+      const [x,y]=points[i], [nx,ny]=points[i+1];
+      const n=max(1,floor((nx-x)/5));
+      for(let j=0;j<n;j++) line.push([mix(x,nx,j/n),mix(y,ny,j/n)+(r()-.5)*3.7]);
+    }
+    line.push(points.at(-1));
+    g.save();
+    g.beginPath();
+    line.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));
+    g.lineTo(910,base);
+    g.lineTo(-10,base);
+    g.closePath();
+    g.clip();
+    const grad=g.createLinearGradient(0,90,0,base);
+    grad.addColorStop(0,top);
+    grad.addColorStop(1,bottom);
+    g.fillStyle=grad;
+    g.fillRect(0,0,N,N);
+    for(let i=0;i<630;i++) {
+      const x=r()*920-10,y=105+r()*(base-105),l=3+r()*38;
+      carve(g,cut,.45+r()*.8,[[x,y],[x+l*.43,y+l*.12],[x+l,y+l*.20+r()*2]]);
+    }
+    g.restore();
+  }
+  function pine(g,x,y,h,s,seed) {
+    const r=seeded(seed);
+    const width=h*(.22+r()*.16);
+    g.save();
+    g.translate(x,y);
+    g.scale(s,1);
+    carve(g,'#1c2539',max(1,h*.033),[[0,0],[h*.035,-h*.92]]);
+    for(let i=1;i<9;i++) {
+      const q=i/9, cy=-h+h*q, w=width*q*(.6+r()*.4);
+      const ox=h*.03*(1-q);
+      shape(g,i<5?'#32404e':'#26324a',[
+        [ox,cy-h*.13],[ox+w*.36,cy-h*.036],[ox+w,cy+h*.038],
+        [ox+w*.35,cy+h*.017],[ox+w*.52,cy+h*.08],[ox-w*.72,cy+h*.098],
+        [ox-w*.97,cy+h*.072],[ox-w*.43,cy+h*.02]
+      ]);
+      carve(g,i<4?'#abb4b5a6':'#929fa3aa',max(.7,h*.018),[
+        [ox-.08*w,cy-h*.033],[ox-w*.43,cy+h*.014],[ox-w*.87,cy+h*.055]
+      ]);
+      if(i%2===0) carve(g,'#bdc2b575',max(.6,h*.013),[[ox+.12*w,cy-h*.018],[ox+w*.68,cy+h*.024]]);
+    }
+    g.restore();
+  }
+  function bankHeight(x) {
+    return 338 + .00031*(x-165)*(x-165) * .46 - 42*ease(505,873,x) + 5*sin(x/116);
+  }
+  const panorama=layer();
+  {
+    const g=panorama;
+    const sky=g.createLinearGradient(0,0,0,395);
+    sky.addColorStop(0,'#353650');
+    sky.addColorStop(.46,'#746f88');
+    sky.addColorStop(.86,'#c8b7b3');
+    sky.addColorStop(1,'#dfc8bb');
+    g.fillStyle=sky;
+    g.fillRect(0,0,N,N);
+    const r=seeded(21788);
+    for(let i=0;i<470;i++) {
+      const x=-45+985*r(),y=24+273*r(),l=5+107*r()**2;
+      carve(g,i%3?'#d3bab72a':'#403b5725',r()*1.4+.35,[[x,y],[x+l*.4,y-.4],[x+l,y-.9]]);
+    }
+    ridge(g,[[-10,214],[61,160],[117,173],[212,97],[257,139],[294,129],[366,192],[429,204],[500,152],[569,204],[662,183],[730,207],[819,151],[910,207]],'#bcb2bd','#77798e','#e3c9c651',20,366);
+    ridge(g,[[-10,250],[99,236],[170,178],[225,226],[261,221],[321,266],[387,255],[447,258],[501,213],[543,219],[610,168],[647,176],[695,224],[759,235],[835,208],[910,236]],'#9194a4','#555e76','#cac1bd32',78,365);
+    ridge(g,[[-10,245],[87,257],[145,284],[232,292],[311,314],[422,327],[524,316],[631,303],[711,286],[781,242],[856,205],[910,212]],'#6a7686','#3b495f','#9eb0b54a',170,372);
+    const shore=[[-10,344]];
+    for(let x=0;x<=910;x+=14) shore.push([x,bankHeight(x)+r()*5]);
+    ridge(g,shore,'#98a7a7','#6d8092','#d4c5b047',180,451);
+    for(let i=0;i<95;i++) {
+      const x=r()*933-17;
+      const y=bankHeight(x)+9+r()*20;
+      const h=9+33*r()**2+(x>780||x<129?24:0);
+      if(x<643 || x>803) pine(g,x,y,h,.8+(r()*.4),1251+i*37);
+    }
+    const water=g.createLinearGradient(0,369,0,900);
+    water.addColorStop(0,'#6a788c');
+    water.addColorStop(.22,'#485c75');
+    water.addColorStop(.59,'#314464');
+    water.addColorStop(1,'#202944');
+    g.beginPath();
+    for(let x=-10;x<=920;x+=5) {
+      const y=bankHeight(x)+22+3*sin(x*.11)+2*sin(x*.35);
+      if(x===-10)g.moveTo(x,y);else g.lineTo(x,y);
+    }
+    g.lineTo(920,910);
+    g.lineTo(-10,910);
+    g.closePath();
+    g.fillStyle=water;
+    g.fill();
+    for(let i=0;i<125;i++){
+      const x=r()*920-10,y=bankHeight(x)+15+r()*13,l=2+r()*25;
+      carve(g,i%3?'#ccd0c37c':'#273e536d',.45+r()*1.6,[[x,y],[x+l*.45,y-.6],[x+l,y+.6]]);
+    }
+  }
+
+  // Calico snow on the roof, hand-cut siding, a stair and landing.
+  const dwelling=layer(242,192);
+  {
+    const g=dwelling;
+    const r=seeded(1621);
+    shape(g,'#2c3449',[[14,139],[65,118],[172,110],[232,138],[217,147],[112,153],[36,154]]);
+    shape(g,'#aeb7b4',[[5,130],[35,113],[69,112],[96,113],[123,106],[170,104],[223,126],[232,141],[190,137],[166,129],[139,131],[120,139],[93,137],[65,146],[32,144]]);
+    shape(g,'#5c5264',[[44,67],[118,54],[175,68],[175,121],[115,131],[45,122]]);
+    shape(g,'#373a51',[[117,54],[175,68],[175,121],[117,130]]);
+    for(let y=72;y<119;y+=6) {
+      carve(g,'#242c438a',1,[[45,y],[116,y+7],[174,y-1]]);
+      carve(g,'#9678885c',.65,[[46,y+1],[116,y+8]]);
+    }
+    shape(g,'#282e45',[[145,27],[154,22],[166,25],[165,53],[146,51]]);
+    shape(g,'#d6cac1',[[143,26],[154,20],[167,23],[168,28],[151,30]]);
+    shape(g,'#424158',[[27,76],[79,27],[157,33],[192,74],[118,90]]);
+    shape(g,'#d1c6c2',[[24,72],[78,24],[156,28],[163,37],[181,56],[194,70],[185,74],[158,72],[132,84],[118,86],[91,79],[62,78],[41,75]]);
+    shape(g,'#8696a7',[[78,26],[117,80],[118,86],[92,79],[64,79],[44,76],[27,73]]);
+    for(let i=0;i<99;i++){
+      const x=38+r()*143,y=40+r()*37;
+      if(x>131+1.28*(y-40) || x<79-1.07*(y-32))continue;
+      carve(g,i%3?'#f7e4cc58':'#667ba081',.5+r(),[[x,y],[x+5+r()*9,y+1]]);
+    }
+    shape(g,'#242d42',[[129,79],[151,75],[151,122],[129,125]]);
+    shape(g,'#858599',[[128,124],[151,120],[164,126],[141,131]]);
+    for(let i=0;i<7;i++) {
+      const y=130+i*3.8,x=151+i*5.7;
+      shape(g,'#c4c3b9',[[x-11,y],[x+12,y-4],[x+18,y],[x-6,y+4]]);
+      carve(g,'#4a5a70',1.3,[[x-6,y+4],[x+18,y]]);
+    }
+    shape(g,'#342a3b',[[171,156],[203,148],[229,165],[190,177],[169,171]]);
+    for(let i=0;i<7;i++){
+      const x=170+i*7;
+      carve(g,'#8e8291',1.25,[[x,157-i*.42],[x+15,173-i*1.75]]);
+    }
+    for(const [x,y,h] of [[170,156,18],[198,149,19],[190,177,23],[229,165,23]]){
+      carve(g,'#282739',5,[[x,y+6],[x-1,y-h]]);
+      carve(g,'#c5bdba',2,[[x-3,y-h],[x+1,y-h]]);
+    }
+    shape(g,'#2c2e45',[[70,86],[98,89],[98,112],[70,108]]);
+    shape(g,'#876b70',[[67,109],[100,113],[100,117],[67,113]]);
+  }
+  function house(x,y,s,t) {
+    ink.save();
+    ink.translate(x,y);
+    ink.scale(s,s);
+    ink.drawImage(dwelling.canvas,0,0);
+    const dark=1-ease(20.81,21.35,t)*.89;
+    glow(ink,83,99,54,dark*.15);
+    ink.globalAlpha=dark;
+    ink.fillStyle='#efbe84';
+    ink.fillRect(74,91,20,15);
+    ink.globalAlpha=1;
+    carve(ink,'#5b4f64',1.45,[[83,90],[83,107]]);
+    carve(ink,'#6b5465',1.05,[[74,98],[94,100]]);
+    ink.restore();
+  }
+
+  const boat=layer(440,180);
+  {
+    const g=boat;
+    const r=seeded(1280);
+    stamp(g,'#242031','M21 73 Q92 109 195 91 Q307 87 415 50 Q393 126 317 151 Q212 170 91 143 Q49 132 21 73Z');
+    stamp(g,'#443845','M22 72 Q68 80 160 65 Q300 32 415 50 Q370 88 262 111 Q108 135 22 72Z');
+    stamp(g,'#79636b','M38 75 Q103 83 161 69 Q303 34 399 51 Q328 74 221 92 Q115 103 38 75Z');
+    stamp(g,'#292434','M60 81 Q141 86 181 71 Q317 42 382 53 Q293 62 212 85 Q127 107 60 81Z');
+    stamp(g,'#68424a','M27 80 Q109 129 234 106 Q351 88 415 50 Q396 115 319 143 Q198 172 90 141 Q51 130 27 80Z');
+    stamp(g,'#8e4a53','M36 91 Q124 134 248 110 Q350 91 406 60 Q372 104 301 120 Q174 155 89 133 Q53 116 36 91Z');
+    stamp(g,'#ad6260','M27 80 Q111 128 236 104 Q351 86 415 50 L411 57 Q344 100 237 115 Q117 138 27 86Z');
+    stamp(g,'#443045','M39 109 Q117 151 232 130 Q345 108 391 91 Q367 126 319 143 Q191 167 90 141 Q55 130 39 109Z');
+    for(let i=0;i<160;i++){
+      const x=47+r()*344, y=89+34*sin((x-40)/365*PI)+(r()-.5)*22;
+      carve(g,i%3?'#d5987b4b':'#34293c68',.65+r()*1.1,[[x,y],[x+3+r()*18,y+1.3*cos(x*.012)]]);
+    }
+    carve(g,'#e1b49a',3,[[24,73],[65,91],[105,101],[142,106],[178,105],[220,100]]);
+    carve(g,'#c09a8d',1.4,[[257,95],[306,84],[363,66],[415,50]]);
+    shape(g,'#8d6c63',[[247,80],[291,69],[311,74],[267,87]]);
+    shape(g,'#8d6c63',[[111,77],[133,73],[173,87],[150,91]]);
+    carve(g,'#ead0a4',1,[[113,77],[150,90],[170,87]]);
+  }
+  function lantern(g,x,y,s,a,t) {
+    g.save();
+    g.translate(x,y);
+    g.scale(s,s);
+    glow(g,0,0,75,a*.32);
+    carve(g,'#472e3b',2.2,[[-6,-13],[-5,-20],[2,-23],[7,-19],[7,-14]]);
+    shape(g,'#3a2b39',[[-13,-13],[0,-20],[13,-13],[11,14],[-10,14]]);
+    shape(g,'#ffcb74',[[-9,-10],[9,-10],[8,11],[-8,11]]);
+    shape(g,'#ffe8a0',[[-5,-8],[5,-8],[5,9],[-6,9]]);
+    oval(g,-1,4,2.1,6.4+.65*sin(t*5.3), '#fff0ba',.15);
+    carve(g,'#ab643f',1,[[-8,5],[8,5]]);
+    carve(g,'#503842',1.1,[[2,-11],[2,11]]);
+    carve(g,'#ffe19a',.7,[[-9,-9],[-8,11],[8,11]]);
+    carve(g,'#312937',2.8,[[-12,14],[11,14]]);
+    g.restore();
+  }
+  function rower(stroke) {
+    const g=ink;
+    g.save();
+    g.translate(198,94);
+    g.rotate(-.12+.10*cos(stroke));
+    stamp(g,'#29283c','M-34 7 Q-46 -7 -31 -23 Q-34 -45 -16 -56 Q5 -65 21 -53 Q30 -45 29 -32 Q44 -20 37 -4 L53 6 Q18 17 -34 7Z');
+    stamp(g,'#934f59','M-32 5 Q-37 -12 -26 -28 Q-3 -38 18 -28 Q33 -23 34 -5 Q41 2 48 7 Q-1 13 -32 5Z');
+    stamp(g,'#b56e68','M-28 -18 Q-11 -35 14 -29 Q24 -25 27 -18 Q5 -24 -11 -13 L-23 4 L-32 3Z');
+    for(let i=0;i<5;i++) carve(g,'#e0a18c80',.65,[[-25+i*3,-12],[-28+i*3,-6],[-28+i*3,1]]);
+    stamp(g,'#a45e66','M-29 -32 Q-35 -53 -15 -62 Q7 -71 22 -53 L24 -42 Q10 -48 -8 -38 L-13 -28Z');
+    stamp(g,'#cb8274','M-29 -43 Q-29 -59 -12 -64 Q4 -69 18 -58 Q0 -60 -11 -46Z');
+    stamp(g,'#292738','M-25 -39 Q-13 -48 9 -49 Q10 -39 5 -37 L2 -34 Q10 -33 6 -28 Q1 -24 -11 -28 L-14 -32 L-24 -30Z');
+    stamp(g,'#b27f79','M7 -47 Q10 -41 5 -37 L3 -35 Q-2 -35 -4 -43Z');
+    stamp(g,'#d29c81','M-15 -31 Q1 -29 12 -36 L13 -29 Q5 -24 -18 -24Z');
+    carve(g,'#e2aa81',.9,[[-26,-51],[-19,-59],[-10,-63],[4,-64]]);
+    g.restore();
+    const tip=[86+57*cos(stroke+.46),155+14*sin(stroke+.46)];
+    const hand=[165+.36*(165-tip[0]),104+.46*(104-tip[1])];
+    carve(g,'#3e2e42',12,[[211,71],[201,83],hand]);
+    carve(g,'#a45e64',8,[[210,69],[201,82],hand]);
+    oval(g,hand[0],hand[1],5,4,'#d5a48a');
+    carve(g,'#211f33',4.5,[hand,[165,104],tip]);
+    carve(g,'#cf8d70',2.1,[hand,[165,104],tip]);
+    const a=Math.atan2(tip[1]-104,tip[0]-165);
+    g.save();
+    g.translate(...tip);
+    g.rotate(a);
+    stamp(g,'#7c4c59','M-2 -1 Q7 -7 26 -7 Q34 -3 24 5 Q10 7 -2 2Z');
+    carve(g,'#d79881',1,[[4,-3],[22,-5],[28,-4]]);
+    g.restore();
+  }
+  function ferry(x,y,s,t) {
+    const time=t<30?t:30+.78*ease(30,31.56,t);
+    const stroke=(time+.28)*TAU/3;
+    const tilt=.022*sin(stroke)+.009*cos(t*1.4);
+    ink.save();
+    ink.translate(x,y + 2.7*s*sin(stroke+.7));
+    ink.rotate(tilt);
+    ink.scale(s,s);
+    ink.translate(-230,-143);
+    oval(ink,223,148,188,15,'#18223760');
+    ink.drawImage(boat.canvas,0,0);
+    rower(stroke);
+    carve(ink,'#2c2537',6,[[341,86],[340,59],[338,36],[327,30]]);
+    carve(ink,'#c09179',1.1,[[339,83],[337,43],[327,31]]);
+    lantern(ink,327,50,1,.95,t);
+    ink.restore();
+  }
+
+  const rWater=seeded(32007);
+  const ripples=Array.from({length:1800},()=>{
+    const x=rWater()*1030-65,y=346+rWater()*568;
+    return {x,y,p:rWater()*TAU,h:rWater(),l:rWater(),v:rWater()};
+  }).sort((a,b)=>a.y-b.y);
+  const rSnow=seeded(270120);
+  const flakes=Array.from({length:415},()=>({
+    x:rSnow()*1030,y:rSnow()*1030,z:rSnow()**1.7,p:rSnow()*TAU,r:rSnow()
+  })).sort((a,b)=>a.z-b.z);
+  const reflections=[
+    ['#b9766a','#d38a74','#e7a381','#f5c793'],
+    ['#a77c76','#c1907c','#e7b385','#f9d7a1']
+  ];
+  function crossing(t) {
+    if(t<9) {
+      return {x:mix(370,544,ease(-4,14,t)),y:mix(593,561,ease(0,9,t)),s:1.17-.12*ease(0,9,t)};
+    }
+    if(t<27) {
+      const u=clamp((t-9)/18);
+      const pull=.008*sin(t*TAU/3)*sin(PI*u);
+      return {x:mix(251,713,u+.045*sin(PI*u)+pull),y:mix(611,477,u),s:mix(.51,.32,u)};
+    }
+    return {x:mix(308,530,ease(26,32,t)),y:mix(628,580,ease(27,32,t)),s:mix(1.12,1.00,ease(27,32,t))};
+  }
+  function water(t,shot,lights) {
+    // A dispersion field supplies the slope underneath every ink stroke.
+    // In the wake, independent blade entries seed expanding, damped gravity waves.
+    const strikes=[];
+    for(let i=0;i<6;i++){
+      const strike=3*floor((t-1.36)/3)+1.36-3*i;
+      if(strike<(shot===0?-3:shot===1?9:27) || strike>31)continue;
+      const past=crossing(max(0,strike));
+      strikes.push([past.x-past.s*133,past.y+past.s*12,t-strike]);
+    }
+    ink.lineCap='round';
+    for(const {x,y,p,h,l,v} of ripples){
+      const d=clamp((y-346)/554);
+      const drift=wrap(x+v*t*(5+22*d)+65,1030)-65;
+      if(y<bankHeight(drift)+24)continue;
+      const a=sin(.018*drift+.056*y-2.3*t) + .52*sin(.037*y-.011*drift-1.55*t+p*.18);
+      let force=0;
+      for(const [sx,sy,age] of strikes){
+        const r=hypot((drift-sx)*.73,(y-sy)*1.22);
+        const width=11+age*2.1;
+        const near=(r-(16+age*26))/width;
+        if(near>-2.7 && near<2.7)force+=cos(near*3.8)*exp(-near*near*.58-age*.145);
+      }
+      const w=(3+30*d)*(l*.78+.28);
+      let alpha=(.10+.19*h)*(.54+.46*a/1.52)+max(0,force)*.27;
+      let color=v>.4?'#c2c6c5':'#152b48';
+      let level=0, palette=0;
+      for(let j=0;j<lights.length;j++){
+        const L=lights[j],dy=y-L.foot;
+        if(dy<0 || dy>L.depth*1.6)continue;
+        const dx=drift-L.x - 8*a - dy*.067*sin(.026*dy-t*1.3) - 11*force;
+        const spread=L.width+dy*.21;
+        if(Math.abs(dx)>spread*2)continue;
+        const intensity=exp(-dx*dx/(spread*spread)*1.75-dy/L.depth)*(a*.27+.55)*L.a;
+        if(intensity>level){level=intensity;palette=j===0?0:1;}
+      }
+      if(level>.095) {
+        color=reflections[palette][min(3,floor(level*7.3))];
+        alpha=max(alpha*.62,min(.9,level*(1.31+.25*force)));
+      }
+      ink.globalAlpha=clamp(alpha);
+      carve(ink,color,(.62+h*1.16)*(1+1.27*d)+(level>.18?.7:0),[
+        [drift-w*.5,y+force*6],[drift+w*.12,y+(a+force*3)*.64],[drift+w*.54,y+a*.55+force*6]
+      ]);
+    }
+    ink.globalAlpha=1;
+    for(const [i,L] of lights.entries()) reflectedFoil(L,t,i,strikes);
+    for(const [sx,sy,age] of strikes){
+      for(let k=0;k<3;k++){
+        const r=age*36+k*8+11;
+        const a=exp(-age*.3)*(.31-k*.07)*ease(0,.28,age);
+        ink.globalAlpha=a;
+        ink.beginPath();
+        ink.ellipse(sx,sy+age*2,r,r*.32,-.08,.16+k*.17,PI*1.31);
+        ink.strokeStyle='#bed0d3';
+        ink.lineWidth=1.3;
+        ink.stroke();
+      }
+    }
+    ink.globalAlpha=1;
+  }
+
+  // A streak is sampled from a different surface normal on every row of
+  // the water. The colored registration plates break apart at wave crests.
+  // Blade strikes perturb the very same normals throughout both reflections.
+  const foilRandom=seeded(7812);
+  const foilCuts=Array.from({length:152},()=>[foilRandom(),foilRandom(),foilRandom()]);
+  function reflectedFoil(L,t,i,strikes) {
+    if(L.a<.009)return;
+    const spread=L.width*.73;
+    for(let row=0;row<foilCuts.length;row++){
+      const [p,q,r]=foilCuts[row];
+      const z=row/foilCuts.length;
+      const distance=z*(L.depth*1.37);
+      const y=L.foot+distance;
+      const A=.021*L.x+.075*y-2.5*t;
+      const B=.054*y-1.74*t+p;
+      const slope=.62*sin(A)+.37*cos(B)+.22*sin(A+B);
+      let wake=0;
+      for(const [sx,sy,age] of strikes){
+        const d=hypot((L.x-sx)*.73,(y-sy)*1.22);
+        const phase=(d-(16+age*26))/(11+age*2.1);
+        if(Math.abs(phase)<2.5)wake+=cos(phase*3.8)*exp(-phase*phase*.58-age*.145);
+      }
+      const taper=1-ease(.69,1,z);
+      const cx=L.x+L.lean*z+(9+22*z)*slope+11*wake;
+      const width=spread*(.32+z*.91)*(.45+r*.78);
+      const shine=clamp((slope+.84)*.61+p*.58);
+      const drift=(q-.5)*width*(1.3+z*2.65);
+      ink.globalAlpha=L.a*taper*(.22+.43*shine)*(.77-.39*z);
+      const dark=i===0?'#ba6c58':'#c39072';
+      const bright=i===0?'#ffd99a':'#fff0b5';
+      carve(ink,q>.34?reflections[i][min(3,floor(4*shine))]:dark,
+        (.72+z*.76)*(1+r*1.1),[[cx+drift-width,y],[cx+drift+width,y+.6*wake]]);
+      if(p>.47 && shine>.43){
+        ink.globalAlpha=L.a*taper*(.27+.52*shine)*(.91-.49*z);
+        carve(ink,bright,.7+q*.8,[
+          [cx+drift-width*.93,y-.65],[cx+drift-width*.08,y-.58],[cx+drift+width*.47,y-.65+wake*.63]
+        ]);
+      }
+    }
+    ink.globalAlpha=1;
+  }
+
+  function snow(t,near,lights,surge) {
+    ink.beginPath();
+    for(const f of flakes){
+      if((f.z>.47)!==near)continue;
+      const x=wrap(f.x+t*(8+f.z*28)+sin(f.p+t*.63)*(4+f.z*21)+surge*f.z*96,1000)-50;
+      const y=wrap(f.y+t*(13+44*f.z)+cos(f.p+t*.85)*6,1000)-50;
+      const lit=lights.some(L=>hypot(x-L.x,y-L.y)<L.halo && f.r>.28);
+      const r=(.45+f.z*2.75)*(.66+f.r*.6);
+      ink.globalAlpha=(.15+.52*f.r)*(near?1:.64);
+      oval(ink,x,y,r*(1+surge*.24),r*.77,lit?'#ffe4aa':f.r>.45?'#eedbd3':'#98aac3',.25);
+    }
+    ink.globalAlpha=1;
+  }
+  const shoreInsert=layer();
+  {
+    const g=shoreInsert;
+    const r=seeded(9162);
+    const edge='M907 170 L859 250 L842 290 L813 312 L797 366 L771 401 L763 447 L738 474 L722 510 L741 540 L775 541 L808 575 L852 565 L881 598 L907 596 Z';
+    g.save();
+    g.clip(new Path2D(edge));
+    const snowBank=g.createLinearGradient(803,280,887,625);
+    snowBank.addColorStop(0,'#595876');
+    snowBank.addColorStop(.73,'#9b9eb1');
+    snowBank.addColorStop(1,'#c7b5bc');
+    g.fillStyle=snowBank;
+    g.fillRect(720,170,180,450);
+    stamp(g,'#42475e','M913 256 L848 351 L841 403 L793 457 L769 506 L803 502 L827 474 L870 454 L918 394 Z');
+    stamp(g,'#cbc0c5','M911 340 L859 373 L842 403 L810 415 L778 477 L754 484 L732 509 L748 527 L789 514 L826 476 L860 464 L900 426 Z');
+    stamp(g,'#565b74','M918 433 L875 452 L851 488 L813 509 L791 518 L786 542 L825 550 L864 536 L898 527 Z');
+    for(let i=0;i<980;i++){
+      const x=722+r()*184,y=172+r()*434,l=2+r()*18;
+      carve(g,i%4?'#d2c6c748':'#514e718a',r()*1.35+.4,[[x,y],[x+l*.35,y-2],[x+l,y-5]]);
+    }
+    g.restore();
+    for(let i=0;i<12;i++){
+      const x=793+r()*147,y=357+r()*189,h=33+r()*93;
+      if(x<840 && y<449)continue;
+      pine(g,x,y,h,.7+r()*.44,455+i*41);
+    }
+    pine(g,898,464,246,1.07,9004);
+  }
+  function pier(t) {
+    const g=ink;
+    g.save();
+    g.translate(0,-48);
+    const r=seeded(495);
+    shape(g,'#25283c',[[900,509],[789,518],[713,568],[655,639],[689,671],[821,651],[910,594]]);
+    shape(g,'#c8beb8',[[900,502],[821,506],[774,529],[716,564],[671,603],[648,631],[679,642],[785,616],[905,562]]);
+    shape(g,'#7d8192',[[650,631],[675,618],[730,596],[783,572],[879,526],[904,523],[904,552],[787,608],[682,638]]);
+    for(let i=0;i<11;i++){
+      const x=648+i*24,y=632-i*9.5;
+      carve(g,'#454659',2,[[x,y],[x+48,y+11]]);
+      carve(g,'#ded2bf',1,[[x+4,y-1],[x+44,y+8]]);
+    }
+    for(let i=0;i<230;i++){
+      const x=665+r()*238, y=620-(x-665)*.435+r()*29-12;
+      carve(g,i%3?'#d8cab575':'#44435758',.45+r(),[[x,y],[x+2+r()*17,y-1]]);
+    }
+    for(const [x,y,h] of [[663,635,75],[737,601,66],[828,560,61],[894,528,64]]){
+      shape(g,'#3c3447',[[x-7,y+26],[x-7,y-h],[x+5,y-h-4],[x+11,y-h],[x+9,y+24]]);
+      carve(g,'#b4a4a9',2,[[x-4,y+5],[x-4,y-h+3]]);
+      shape(g,'#e0d2c5',[[x-9,y-h],[x-6,y-h-5],[x+5,y-h-8],[x+12,y-h-4],[x+10,y-h],[x,y-h+3]]);
+    }
+    stamp(g,'#292234','M663 576 Q706 595 737 549 Q781 557 828 512 Q851 512 894 477 L894 482 Q855 518 828 515 Q787 563 737 553 Q697 602 663 580Z');
+    glow(g,741,584,148,.23);
+    g.restore();
+  }
+  function cat(t) {
+    const g=ink;
+    g.save();
+    g.translate(753,552);
+    g.scale(1.14,1.14);
+    const lean=ease(29.4,30.6,t);
+    stamp(g,'#292438','M-48 -1 Q-39 -17 -17 -19 Q7 -13 13 2 Q2 11 -27 9 Q-43 9 -48 -1Z');
+    stamp(g,'#292438','M7 6 Q31 10 43 1 Q51 -7 53 -18 Q61 -28 60 -17 Q59 8 39 13 Q24 17 7 11Z');
+    carve(g,'#a47071a6',1.9,[[9,9],[27,11],[41,7],[51,-2],[55,-12]]);
+    g.translate(-26,-15-3*lean);
+    g.rotate(-.05-.18*lean);
+    stamp(g,'#211e30','M-21 1 Q-25 -10 -19 -21 L-20 -41 Q-17 -44 -6 -31 Q4 -32 8 -29 L18 -39 Q22 -38 20 -15 Q23 -7 16 3 Q4 10 -9 7 Q-19 5 -21 1Z');
+    stamp(g,'#af7180','M-17 -36 L-11 -30 L-17 -26Z M17 -34 L17 -25 L12 -28Z');
+    const blink=.14+.86*(1-exp(-((t-32.5)**2)/.026));
+    oval(g,-13,-11,4.1,4.2*blink,'#efbd76',.12);
+    oval(g,0,-12,3.7,4*blink,'#efbd76',-.09);
+    oval(g,-14.6,-11,1.55,2.1*blink,'#302338');
+    oval(g,-1.3,-12,1.45,2.15*blink,'#302338');
+    carve(g,'#e6d1ba',.9,[[-15,-3],[-30,-5]]);
+    carve(g,'#ddc0ad',.75,[[-15,-1],[-29,0]]);
+    carve(g,'#c9a8a3',.75,[[4,-2],[16,-5]]);
+    g.restore();
+  }
+  function keeper(t,shot) {
+    // The person carries the same moving lamp on the far-bank path and in the insert.
+    const step=ease(20.7,26.8,t);
+    const sw=sin((t-20.2)*TAU/1.9)*(1-ease(26,27,t));
+    if(shot===1)return {
+      x:mix(779,778,step)+9*sin(PI*step),y:mix(366,418,step),s:.69,a:ease(20.68,21.32,t),sw
+    };
+    return {x:827-10*ease(28,32,t),y:499-2*sin(t*1.25),s:2.0,a:1,sw:0};
+  }
+  function carrier(P,t) {
+    const g=ink;
+    const {x,y,s,a,sw}=P;
+    if(a<.005)return;
+    g.save();
+    g.translate(x,y);
+    g.scale(s,s);
+    g.globalAlpha=a;
+    oval(g,1,12,15,3,'#39304660');
+    carve(g,'#423145',5,[[-5,-4],[-7+sw*4,5],[-11+sw*6,13]]);
+    carve(g,'#3b2e42',5,[[6,-4],[8-sw*4,5],[5-sw*6,13]]);
+    stamp(g,'#46354e','M-13 -37 Q-14 -49 -5 -53 Q7 -56 13 -44 L12 -35 Q14 -27 12 -17 L18 1 Q7 10 -15 5 Q-13 -6 -14 -18Z');
+    stamp(g,'#795365','M-12 -41 Q-9 -54 1 -53 Q9 -53 12 -47 Q4 -49 -4 -41Z M-12 -35 Q-10 -37 7 -37 Q12 -31 11 -25 Q0 -27 -5 -19 L-9 4 L-14 4Z');
+    stamp(g,'#d18b79','M-13 -33 Q-4 -32 10 -38 L13 -34 Q4 -29 -11 -27 L-17 -20 L-19 -24Z');
+    carve(g,'#ac7674',1,[[-12,-43],[-9,-49],[-3,-52],[3,-52]]);
+    const lx=-30+3*sw, ly=-25+1.3*sw;
+    carve(g,'#4f3a54',8,[[-9,-27],[-21,-21],[lx+2,ly-9]]);
+    carve(g,'#9f6e72',2.4,[[-13,-29],[-21,-22],[lx+2,ly-10]]);
+    lantern(g,lx,ly,.57,.95,t);
+    g.restore();
+  }
+  function foreground(t,shot) {
+    if(shot===1) {
+      shape(ink,'#29314a',[[0,746],[46,776],[82,800],[163,832],[205,850],[299,900],[0,900]]);
+      shape(ink,'#7b879a',[[0,744],[56,774],[103,802],[161,822],[211,851],[240,871],[193,854],[139,837],[102,833],[54,803],[0,789]]);
+      pine(ink,54,802,163,.87,123);
+      pine(ink,-3,788,267,.9,329);
+      return;
+    }
+    if(shot===2)return;
+    shape(ink,'#24253b',[[0,811],[55,780],[116,795],[172,831],[223,851],[284,900],[0,900]]);
+    shape(ink,'#b3aeb8',[[0,809],[50,779],[70,781],[118,792],[168,824],[180,839],[220,850],[179,848],[139,824],[95,824],[60,814],[28,836],[0,841]]);
+    shape(ink,'#828ba4',[[0,827],[28,813],[67,801],[96,810],[127,827],[135,852],[88,847],[47,851],[0,875]]);
+    pine(ink,4,834,251,.63,339);
+    pine(ink,63,811,121,.6,372);
+  }
+  const vignette=layer();
+  {
+    const v=vignette.createRadialGradient(465,431,300,450,430,625);
+    v.addColorStop(0,'#1b173500');
+    v.addColorStop(.73,'#21192d26');
+    v.addColorStop(1,'#24172978');
+    vignette.fillStyle=v;
+    vignette.fillRect(0,0,N,N);
+  }
+  window.renderFrame=(seconds)=>{
+    const t=clamp(Number(seconds)||0,0,DURATION);
+    const shot=t<9?0:t<27?1:2;
+    const b=crossing(t);
+    const L={x:b.x+97*b.s,y:b.y-93*b.s,foot:b.y+3*b.s,
+      halo:95*b.s,depth:112*b.s+63,width:32*b.s+8,a:.98,lean:-33};
+    const P=keeper(t,shot);
+    const K={x:P.x-30*P.s,y:P.y-25*P.s,foot:P.y+8*P.s,halo:72*P.s,
+      depth:shot===1?221:190,width:shot===1?43:44,a:P.a*.99,lean:shot===1?-115:-57};
+    const lights=shot===0?[L]:[L,K];
+    const squall=ease(10.5,14,t)*(1-ease(19,21,t));
+    ink.setTransform(1,0,0,1,0,0);
+    ink.globalAlpha=1;
+    ink.globalCompositeOperation='source-over';
+    ink.lineCap='round';
+    ink.lineJoin='round';
+    ink.fillStyle='#232e48';
+    ink.fillRect(0,0,N,N);
+    if(shot===1){
+      const zoom=1+.19*ease(14.5,25.5,t);
+      ink.translate(750*(1-zoom),440*(1-zoom));
+      ink.scale(zoom,zoom);
+    }
+    if(shot===0) ink.drawImage(panorama.canvas,-47,-24,1000,924);
+    else if(shot===1) ink.drawImage(panorama.canvas,-24,-50,960,1000);
+    else ink.drawImage(panorama.canvas,-422,-205,1458,1110);
+    water(t,shot,lights);
+    if(shot===1) {
+      house(651,266,.69,t);
+      shape(ink,'#364151',[[774,377],[795,375],[802,390],[801,414],[790,437],[765,438],[771,431],[774,407]]);
+      shape(ink,'#adacaa',[[776,376],[793,376],[796,393],[793,415],[787,430],[768,433],[777,415],[782,391]]);
+      for(let i=0;i<7;i++){
+        const y=386+i*7, x=784-4*ease(405,430,y);
+        carve(ink,'#686878',1.25,[[x-6,y+1],[x+12-i*.24,y-2]]);
+      }
+      for(const [x,y] of [[779,390],[795,412],[768,434],[789,431]]){
+        carve(ink,'#56495a',2.9,[[x,y+5],[x,y-10]]);
+        carve(ink,'#d5bfac',1.75,[[x-1,y-10],[x+1,y-10]]);
+      }
+      // The steps and the keeper are on the upper right cross-current.
+      const lift=ease(20.65,22.3,t);
+      glow(ink,K.x,K.y,193,lift*.36);
+      glow(ink,K.x-18,K.y+98,115,lift*.22);
+      carrier(P,t);
+    }
+    if(shot===2){ink.drawImage(shoreInsert.canvas,0,0);pier(t);carrier(P,t);}
+    snow(t,false,lights,squall);
+    glow(ink,L.x,L.y,120*b.s,.17);
+    ferry(b.x,b.y,b.s,t);
+    if(shot===2){
+      const catchLine=ease(30.35,31.55,t);
+      if(catchLine>0) {
+        const x=b.x+170*b.s, y=b.y-71*b.s;
+        const endX=mix(x,737,catchLine),endY=mix(y,548,catchLine);
+        ink.beginPath();
+        ink.moveTo(x,y);
+        ink.quadraticCurveTo((x+endX)/2,(y+endY)/2+16*catchLine,endX,endY);
+        ink.strokeStyle='#deab83';
+        ink.lineWidth=1.6;
+        ink.stroke();
+      }
+      cat(t);
+    }
+    foreground(t,shot);
+    snow(t,true,lights,squall);
+    ink.setTransform(1,0,0,1,0,0);
+    ink.drawImage(grain.canvas,0,0);
+    ink.drawImage(vignette.canvas,0,0);
+    return canvas.toDataURL('image/png');
+  };
+  window.renderFrame(0);
+  window.ready=true;
+})();
+
+
+    // Wrap initAudio to expose variables to window after creation
+    if (typeof initAudio === 'function') {
+      const _originalInitAudio = initAudio;
+      initAudio = async function() {
+        await _originalInitAudio();
+        // Expose parts/loops to window (various naming conventions)
+        // Standard *Part naming
+        if (typeof bassPart !== 'undefined') window.bassPart = bassPart;
+        if (typeof leadPart !== 'undefined') window.leadPart = leadPart;
+        if (typeof drumPart !== 'undefined') window.drumPart = drumPart;
+        if (typeof arpPart !== 'undefined') window.arpPart = arpPart;
+        if (typeof padPart !== 'undefined') window.padPart = padPart;
+        if (typeof kickPart !== 'undefined') window.kickPart = kickPart;
+        if (typeof snarePart !== 'undefined') window.snarePart = snarePart;
+        if (typeof hihatPart !== 'undefined') window.hihatPart = hihatPart;
+        if (typeof chordPart !== 'undefined') window.chordPart = chordPart;
+        if (typeof melodyPart !== 'undefined') window.melodyPart = melodyPart;
+        if (typeof synthPart !== 'undefined') window.synthPart = synthPart;
+        // Standard *Loop naming
+        if (typeof bassLoop !== 'undefined') window.bassLoop = bassLoop;
+        if (typeof drumLoop !== 'undefined') window.drumLoop = drumLoop;
+        if (typeof arpLoop !== 'undefined') window.arpLoop = arpLoop;
+        if (typeof padLoop !== 'undefined') window.padLoop = padLoop;
+        if (typeof mainLoop !== 'undefined') window.mainLoop = mainLoop;
+        // loop* naming convention (e.g., loopKick, loopBass)
+        if (typeof loopKick !== 'undefined') window.loopKick = loopKick;
+        if (typeof loopSnare !== 'undefined') window.loopSnare = loopSnare;
+        if (typeof loopBass !== 'undefined') window.loopBass = loopBass;
+        if (typeof loopPad !== 'undefined') window.loopPad = loopPad;
+        if (typeof loopArp !== 'undefined') window.loopArp = loopArp;
+        if (typeof loopArpLow !== 'undefined') window.loopArpLow = loopArpLow;
+        if (typeof loopArpHigh !== 'undefined') window.loopArpHigh = loopArpHigh;
+        if (typeof loopHihat !== 'undefined') window.loopHihat = loopHihat;
+        if (typeof loopChord !== 'undefined') window.loopChord = loopChord;
+        if (typeof loopMelody !== 'undefined') window.loopMelody = loopMelody;
+        // Expose synths
+        if (typeof bassSynth !== 'undefined') window.bassSynth = bassSynth;
+        if (typeof leadSynth !== 'undefined') window.leadSynth = leadSynth;
+        if (typeof padSynth !== 'undefined') window.padSynth = padSynth;
+        if (typeof arpSynth !== 'undefined') window.arpSynth = arpSynth;
+        if (typeof arpLowSynth !== 'undefined') window.arpLowSynth = arpLowSynth;
+        if (typeof arpHighSynth !== 'undefined') window.arpHighSynth = arpHighSynth;
+        if (typeof kickSynth !== 'undefined') window.kickSynth = kickSynth;
+        if (typeof snareSynth !== 'undefined') window.snareSynth = snareSynth;
+        if (typeof drumSynth !== 'undefined') window.drumSynth = drumSynth;
+        if (typeof hihatSynth !== 'undefined') window.hihatSynth = hihatSynth;
+        // Volume controls and master effects (critical for audio capture)
+        if (typeof vols !== 'undefined') window.vols = vols;
+        if (typeof masterFilter !== 'undefined') window.masterFilter = masterFilter;
+        if (typeof masterReverb !== 'undefined') window.masterReverb = masterReverb;
+        if (typeof masterComp !== 'undefined') window.masterComp = masterComp;
+        if (typeof masterDelay !== 'undefined') window.masterDelay = masterDelay;
+      };
+    }
+  
+</script>
+
+    <script id="html-import-audio-capture">
+      // Store duration for offline render
+      window.audioDuration = 36;
+
+      // Create initToneJsEngine wrapper for offline audio capture
+      // This initializes audio and starts all parts for offline rendering
+      // Accepts optional offlineTransport for Tone.Offline compatibility
+      window.initToneJsEngine = async function(offlineTransport) {
+        // Initialize audio — creates instruments, parts, and schedules song structure
+        // Inside Tone.Offline, Tone.Transport resolves to the offline transport,
+        // so setupSongStructure() events are correctly placed on the offline transport
+        if (typeof initAudio === 'function') {
+          await initAudio();
+        }
+
+        // Stop all parts that may have been started in initAudio
+        const partVars = ['bassPart', 'leadPart', 'drumPart', 'arpPart', 'padPart', 'kickPart', 'snarePart', 'hihatPart', 'chordPart', 'melodyPart', 'synthPart'];
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+
+        // Now start all parts at a consistent offset
+        const startOffset = 0.05; // 50ms offset for safety
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+
+        // Also start any loops (both *Loop and loop* naming conventions)
+        const loopVars = [
+          'bassLoop', 'drumLoop', 'arpLoop', 'padLoop', 'mainLoop',
+          'loopKick', 'loopSnare', 'loopBass', 'loopPad', 'loopArp',
+          'loopArpLow', 'loopArpHigh', 'loopHihat', 'loopChord', 'loopMelody'
+        ];
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+      };
+    </script>
+    <script id="auto-start-script">
+      window.addEventListener('load', async () => {
+        await new Promise(r => setTimeout(r, 500));
+        const startBtn = document.getElementById('startBtn') ||
+                        document.querySelector('.btn-start') ||
+                        document.querySelector('.btn-engage') ||
+                        document.querySelector('.cyber-btn') ||
+                        document.querySelector('button[onclick]') ||
+                        document.querySelector('button');
+        if (startBtn) {
+          console.log('🎵 Auto-starting audio...');
+          startBtn.click();
+          document.body.classList.add('auto-started');
+
+          // Wait for audio to actually start before signaling ready
+          // The click handler is async, so we need to wait for isPlaying to become true
+          await new Promise(resolve => {
+            const checkPlaying = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                resolve();
+              } else {
+                setTimeout(checkPlaying, 50);
+              }
+            };
+            // Start checking, but also set a max timeout of 3 seconds
+            const timeout = setTimeout(() => resolve(), 3000);
+            const check = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                clearTimeout(timeout);
+                resolve();
+              } else {
+                setTimeout(check, 50);
+              }
+            };
+            check();
+          });
+        }
+        
+      });
+      // DURATION: 36
+    </script>
+  
+
+        <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+        <div id="audio-controls"><button id="audio-toggle">▶ Play</button></div>
+<script id="clawed-strudel-bootstrap" type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 80\\n// DURATION: 36\\n// FORM: Embark 0-3, open water 3-7, answering lamp 7-9, landing 9-12\\n// TONAL CENTER: G natural minor, resolving to its relative Bb major\\n// MOTIF: D5 Bb4 G4 F4, with an empty second beat and the falling third carried across the barline\\n// HARMONIC PLAN: Gm(add9), Ebmaj7, Bb/F, Dm7; a new upper Bb at the lamp on Ebmaj9, then Bb6\\n// PHRASE RULE: Three note densities follow the rowing. The high answer reverses the opening third. Land on the shared G over Bb and leave room for the decay.\\n\\n$: note('\u003c[d5 ~ bb4 g4] [f4 ~ g4 ~] [d5 ~ bb4 a4] [g4 ~ ~ d5] [c5 ~ bb4 ~] [a4 ~ f4 g4] [d5 ~ ~ ~] [bb5 ~ g5 f5] [d5 ~ bb4 ~] [c5 ~ d5 f5] [g5 ~ d5 ~] [bb4 ~ ~ ~]>')\\n  .s('triangle').lpf(2370).attack(.014).decay(.32).sustain(.24).release(.86)\\n  .gain('\u003c.23 .19 .23 .16 .17 .17 .15 .25 .22 .18 .20 .18>').room(.45).pan(.41)\\n\\n$: note('\u003c[g3,bb3,d4,a4] [eb3,g3,d4] [bb3,d4,f4] [g3,bb3,d4] [eb3,bb3,g4] [f3,a3,c4] [d3,a3,c4,f4] [eb3,g3,bb3,d4,f4] [eb3,bb3,d4,g4] [f3,bb3,d4] [bb2,f3,bb3,g4] [bb2,f3,d4,g4]>')\\n  .s('triangle').lpf('\u003c635 660 690 575 540 560 520 1480 1190 990 840 645>')\\n  .attack(.44).decay(.66).sustain(.58).release(1.17)\\n  .gain('\u003c.099 .089 .099 .078 .084 .086 .064 .116 .104 .095 .086 .075>').room(.47).pan(.53)\\n\\n$: note('\u003c[g2 ~ d3 ~] [eb3 ~ bb2 ~] [f3 ~ bb2 ~] [g2 ~ d3 ~] [eb3 ~ ~ bb2] [f3 ~ c3 ~] [d3 ~ ~ ~] [eb3 ~ bb2 eb3] [g3 ~ eb3 ~] [f3 ~ c3 ~] [bb2 ~ f3 ~] [bb2 ~ ~ ~]>')\\n  .s('sine').attack(.028).decay(.58).sustain(.37).release(.76)\\n  .gain('\u003c.17 .147 .16 .133 .128 .131 .12 .18 .16 .15 .138 .124>').room(.23).pan(.49)\\n\\n$: note('\u003c[~ d4 ~ ~] [~ g4 ~ ~] [~ f4 ~ d4] [~ d4 ~ ~] [~ ~ ~ g4] [~ c4 ~ ~] ~ [eb5 ~ bb4 ~] [~ g4 bb4 ~] [a4 ~ ~ f4] [~ d4 g4 ~] ~>')\\n  .s('sine').attack(.05).decay(.28).sustain(.21).release(1.24)\\n  .gain('\u003c.091 .090 .10 .085 .092 .094 .095 .19 .135 .111 .102 .10>').room(.53).pan(.72)\\n\",\"bpm\":80,\"durationSec\":36,\"renderDurationSec\":36,\"cps\":0.3333333333333333,\"cycles\":12,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+</body>
+</html>

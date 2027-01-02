@@ -1,0 +1,1115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>the gauze held</title>
+<style>
+html, body { margin: 0; width: 900px; height: 900px; overflow: hidden; background: #0c0a08; }
+canvas { display: block; width: 900px; height: 900px; }
+</style>
+
+    <style id="render-900x900-expand">
+      .max-w-xs, .max-w-sm, .max-w-md, .max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, .max-w-4xl, .max-w-5xl,
+      .cyber-panel, .glass-panel, .interactive-layer, [class*="panel"] {
+        max-width: none !important;
+        width: 100% !important;
+      }
+      html, body {
+        width: 900px;
+        height: 900px;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+    </style>
+  
+</head>
+<body>
+<canvas id="c" width="900" height="900" data-testid="davy-lamp"></canvas>
+<script>
+(function () {
+  'use strict';
+  // DURATION: 48
+  // Look: one-lamp oil. Hebburn, 1815. The gauze temperature is integrated;
+  // the flame is the heat and never crosses the mesh.
+  var DURATION = 48;
+  var FPS = 30;
+  var FRAMES = DURATION * FPS;
+  var RINGS = 26;
+  var ANGS = 40;
+  var N = RINGS * ANGS;
+  var SUB = 4;
+  var PEAK = 32 / 48;
+  var DOME = 0.84;
+  var CX = 530;
+  var Y0 = 732;
+  var Y1 = 188;
+
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d', { alpha: false });
+
+  function ramp(x, lo, hi) {
+    var t = (x - lo) / (hi - lo);
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    return t * t * (3 - 2 * t);
+  }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+  function drive(u) {
+    var d = u <= PEAK
+      ? 0.5 - 0.5 * Math.cos(Math.PI * u / PEAK)
+      : 0.5 + 0.5 * Math.cos(Math.PI * (u - PEAK) / (1 - PEAK));
+    return {
+      d: d,
+      lean: 0.055 * Math.sin(4 * Math.PI * u),
+      tip: 0.30 + 0.48 * d,
+      blue: ramp(d, 0.42, 0.86),
+      sway: 8 * Math.sin(2 * Math.PI * u)
+    };
+  }
+
+  function shellR(h) {
+    if (h <= DOME) return 1;
+    var t = (h - DOME) / (1 - DOME);
+    return Math.cos(t * Math.PI * 0.5);
+  }
+
+  function envelope(h, tip) {
+    var base = 0.11;
+    if (h <= base || h >= tip) return 0;
+    var t = (h - base) / (tip - base);
+    return Math.sin(Math.PI * Math.pow(t, 0.62)) * (0.30 + 0.46 * Math.min(1, (tip - 0.22) / 0.5));
+  }
+
+  function heatOf(h, th, drv) {
+    var fr = envelope(h, drv.tip);
+    if (fr <= 0) return 0;
+    var rad = shellR(h);
+    var x = rad * Math.sin(th) - drv.lean;
+    var z = rad * Math.cos(th);
+    var gap = Math.hypot(x, z) - fr;
+    return Math.exp(-Math.max(0, gap) * 1.7) * (0.32 + 0.68 * drv.d);
+  }
+
+  function step(src, dst, u, dt) {
+    var drv = drive(u);
+    for (var r = 0; r < RINGS; r++) {
+      var h = (r + 0.5) / RINGS;
+      for (var a = 0; a < ANGS; a++) {
+        var i = r * ANGS + a;
+        var th = (a + 0.5) / ANGS * Math.PI * 2;
+        var left = src[r * ANGS + (a + ANGS - 1) % ANGS];
+        var right = src[r * ANGS + (a + 1) % ANGS];
+        var down = r > 0 ? src[(r - 1) * ANGS + a] : 300;
+        var up = r < RINGS - 1 ? src[(r + 1) * ANGS + a] : 300;
+        var lap = left + right + down + up - 4 * src[i];
+        var hf = heatOf(h, th, drv);
+        var target = 300 + 2200 * hf;
+        var dT = 6.4 * lap + 4.4 * hf * (target - src[i]) - 0.15 * (src[i] - 300);
+        if (src[i] > 1150) dT -= 0.0007 * (src[i] - 1150) * (src[i] - 1150);
+        var v = src[i] + dt * dT;
+        dst[i] = v < 300 ? 300 : v > 1680 ? 1680 : v;
+      }
+    }
+  }
+
+  var t0 = Date.now();
+  var temps = new Float32Array(FRAMES * N);
+  var A = new Float32Array(N);
+  var B = new Float32Array(N);
+  A.fill(300);
+  var dt = 1 / (FPS * SUB);
+  for (var loop = 0; loop < 3; loop++) {
+    for (var f = 0; f < FRAMES; f++) {
+      var src = A;
+      var dst = B;
+      var uMid = (f + 0.5) / FRAMES;
+      for (var s = 0; s < SUB; s++) {
+        step(src, dst, uMid, dt);
+        var swap = src;
+        src = dst;
+        dst = swap;
+      }
+      A = src;
+      B = dst;
+      if (loop === 2) temps.set(A, f * N);
+    }
+  }
+  var seam = 0;
+  var max0 = 0;
+  var max32 = 0;
+  var max38 = 0;
+  for (var k = 0; k < N; k++) {
+    seam = Math.max(seam, Math.abs(A[k] - temps[k]));
+    if (temps[k] > max0) max0 = temps[k];
+    if (temps[32 * FPS * N + k] > max32) max32 = temps[32 * FPS * N + k];
+    if (temps[38 * FPS * N + k] > max38) max38 = temps[38 * FPS * N + k];
+  }
+
+  var jx = new Float32Array(ANGS);
+  var jy = new Float32Array(RINGS);
+  for (var ia = 0; ia < ANGS; ia++) jx[ia] = ((ia * 17) % 5 - 2) * 0.55;
+  for (var ir = 0; ir < RINGS; ir++) jy[ir] = ((ir * 13) % 5 - 2) * 0.4;
+
+  function reset() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.filter = 'none';
+    ctx.shadowBlur = 0;
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = 1;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#0c0a08';
+    ctx.fillStyle = '#0c0a08';
+    ctx.imageSmoothingEnabled = true;
+    ctx.beginPath();
+  }
+
+  function ringY(h) { return Y0 + (Y1 - Y0) * h; }
+  function rxAt(h) { return 188 * (1 - h * 0.045) * shellR(h); }
+
+  function project(h, th, cx) {
+    var rx = rxAt(h);
+    var ai = Math.round(th / (Math.PI * 2) * ANGS) % ANGS;
+    if (ai < 0) ai += ANGS;
+    var ri = (h * RINGS) | 0;
+    if (ri < 0) ri = 0;
+    if (ri >= RINGS) ri = RINGS - 1;
+    return {
+      x: cx + rx * Math.sin(th) + jx[ai],
+      y: ringY(h) + rx * 0.28 * Math.cos(th) + jy[ri]
+    };
+  }
+
+  function tempAt(frame, r, a) {
+    var aa = (a % ANGS + ANGS) % ANGS;
+    var rr = r < 0 ? 0 : r >= RINGS ? RINGS - 1 : r;
+    return temps[frame * N + rr * ANGS + aa];
+  }
+
+  function traceCylinder(cx) {
+    ctx.beginPath();
+    var steps = 36;
+    var i;
+    for (i = 0; i <= steps; i++) {
+      var h = i / steps;
+      var x = cx - rxAt(h);
+      var y = ringY(h);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    for (i = steps; i >= 0; i--) ctx.lineTo(cx + rxAt(i / steps), ringY(i / steps));
+    var rx0 = rxAt(0);
+    var ry0 = rx0 * 0.28;
+    var y0 = ringY(0);
+    for (var k = 1; k <= 18; k++) {
+      var th = Math.PI / 2 + (k / 18) * Math.PI;
+      ctx.lineTo(cx + rx0 * Math.sin(th), y0 + ry0 * Math.cos(th));
+    }
+    ctx.closePath();
+  }
+
+  function wireRGB(T, th, h, drv) {
+    var shade = 0.45 + 0.55 * Math.max(0, Math.cos(th));
+    var mid = 0.13 + (drv.tip - 0.13) * 0.4;
+    var near = Math.exp(-Math.abs(h - mid) * 7.2);
+    var lamp = (0.15 + 0.85 * ramp(drv.tip, 0.28, 0.7)) * near * shade;
+    var cr = 32 + 100 * lamp;
+    var cg = 24 + 52 * lamp;
+    var cb = 18 + 16 * lamp;
+    var warm = ramp(T, 560, 900);
+    var cherry = ramp(T, 1000, 1360);
+    var mr = 186;
+    var mg = 62;
+    var mb = 22;
+    var hr = 236;
+    var hg = 46 + 78 * ramp(T, 1220, 1600);
+    var hb = 18;
+    var r = cr + (mr - cr) * warm;
+    var g = cg + (mg - cg) * warm;
+    var b = cb + (mb - cb) * warm;
+    r = r + (hr - r) * cherry;
+    g = g + (hg - g) * cherry;
+    b = b + (hb - b) * cherry;
+    return [r, g, b, Math.max(warm, cherry), lamp];
+  }
+
+  function strokeWire(p0, p1, T, th, h, drv, seed) {
+    var col = wireRGB(T, th, h, drv);
+    var vis = 0.78 + 0.22 * Math.max(col[4], col[3]);
+    var mx = (p0.x + p1.x) * 0.5;
+    var my = (p0.y + p1.y) * 0.5;
+    var bend = ((seed % 5) - 2) * 1.5;
+    var dx = p1.x - p0.x;
+    var dy = p1.y - p0.y;
+    var len = Math.hypot(dx, dy) || 1;
+    mx += (-dy / len) * bend * 0.7;
+    my += (dx / len) * bend * 0.7;
+    ctx.globalAlpha = vis;
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.quadraticCurveTo(mx, my, p1.x, p1.y);
+    if (col[3] > 0.15) {
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = 'rgba(' + (col[0] | 0) + ',' + ((col[1] * 0.7) | 0) + ',16,' + (0.22 * col[3]) + ')';
+      ctx.stroke();
+    }
+    ctx.lineWidth = 0.8 + 0.7 * col[3];
+    ctx.strokeStyle = 'rgb(' + (col[0] | 0) + ',' + (col[1] | 0) + ',' + (col[2] | 0) + ')';
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  function drawMesh(frame, cx, drv) {
+    var front = [];
+    var a;
+    for (a = 0; a < ANGS; a++) {
+      var th = (a + 0.5) / ANGS * Math.PI * 2;
+      var c = Math.cos(th);
+      if (c > 0.04) front.push({ a: a, th: th, c: c });
+    }
+    front.sort(function (p, q) { return p.c - q.c; });
+    var i;
+    var r;
+    for (i = 0; i < front.length; i++) {
+      var Aang = front[i];
+      for (r = 0; r < RINGS - 1; r++) {
+        var h0 = (r + 0.5) / RINGS;
+        var h1 = (r + 1.5) / RINGS;
+        if (shellR(h0) < 0.05 && shellR(h1) < 0.05) continue;
+        var T = 0.5 * (tempAt(frame, r, Aang.a) + tempAt(frame, r + 1, Aang.a));
+        strokeWire(project(h0, Aang.th, cx), project(h1, Aang.th, cx), T, Aang.th, (h0 + h1) * 0.5, drv, r * 3 + Aang.a);
+      }
+    }
+    for (r = 1; r < RINGS - 1; r++) {
+      var h = (r + 0.5) / RINGS;
+      if (shellR(h) < 0.15) continue;
+      for (i = 0; i < front.length; i++) {
+        var A0 = front[i];
+        var a1 = (A0.a + 1) % ANGS;
+        var th1 = (a1 + 0.5) / ANGS * Math.PI * 2;
+        if (Math.cos(th1) <= 0.04) continue;
+        var dth = Math.abs(th1 - A0.th);
+        if (dth > 0.5) continue;
+        var T2 = tempAt(frame, r, A0.a);
+        strokeWire(project(h, A0.th, cx), project(h, th1, cx), T2, A0.th, h, drv, r * 5 + A0.a + 40);
+      }
+    }
+  }
+
+  function traceEnvelope(cx, drv, u, widthScale, tipScale) {
+    var tipH = 0.112 + (drv.tip - 0.112) * tipScale;
+    var n = 28;
+    var left = [];
+    var right = [];
+    var i;
+    var skew = Math.sin(Math.PI * 2 * u) * 10;
+    for (i = 0; i <= n; i++) {
+      var t = i / n;
+      var h = 0.112 + (tipH - 0.112) * t;
+      var env = envelope(h, tipH);
+      var rx = rxAt(h < DOME ? h : DOME);
+      var wob = 1 + 0.045 * Math.sin(Math.PI * 2 * (3 * h + u)) + 0.025 * Math.sin(Math.PI * 2 * (8 * h - 2 * u));
+      var half = env * rx * widthScale * wob;
+      var y = ringY(h);
+      var x = cx + drv.lean * rx * 0.85 + skew * (1 - t);
+      left.push(x - half, y);
+      right.push(x + half * 0.92, y);
+    }
+    ctx.beginPath();
+    ctx.moveTo(left[0], left[1]);
+    for (i = 1; i <= n; i++) ctx.lineTo(left[i * 2], left[i * 2 + 1]);
+    for (i = n; i >= 0; i--) ctx.lineTo(right[i * 2], right[i * 2 + 1]);
+    ctx.closePath();
+  }
+
+  function drawInterior(cx, drv) {
+    traceCylinder(cx);
+    ctx.fillStyle = '#14110e';
+    ctx.fill();
+    ctx.save();
+    traceCylinder(cx);
+    ctx.clip();
+    var midH = 0.16 + (drv.tip - 0.16) * 0.34;
+    var fy = ringY(midH);
+    var ax = cx + drv.lean * rxAt(midH);
+    var g = ctx.createRadialGradient(ax, fy, 4, ax, fy, 80 + 170 * drv.d);
+    if (drv.blue < 0.5) {
+      g.addColorStop(0, 'rgba(255, 214, 160,' + (0.28 * (1 - drv.blue) + 0.06) + ')');
+      g.addColorStop(0.45, 'rgba(140, 60, 16,' + (0.12 * (1 - drv.blue)) + ')');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+    } else {
+      g.addColorStop(0, 'rgba(214, 228, 255,' + (0.22 + 0.16 * drv.blue) + ')');
+      g.addColorStop(0.5, 'rgba(30, 48, 100,' + (0.14 * drv.blue) + ')');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 900, 900);
+    ctx.restore();
+  }
+
+  function drawFlame(cx, drv, u) {
+    ctx.save();
+    traceCylinder(cx);
+    ctx.clip();
+    var blue = drv.blue;
+    var gold = 1 - blue;
+    var ax = cx;
+    var tipY = ringY(drv.tip);
+    var baseY = ringY(0.12);
+    if (gold > 0.03) {
+      ctx.globalAlpha = 0.22 * gold;
+      ctx.fillStyle = '#9a3810';
+      traceEnvelope(cx, drv, u, 1.05, 1);
+      ctx.fill();
+      ctx.globalAlpha = 0.75 * gold;
+      var gy = ctx.createLinearGradient(ax, tipY, ax, baseY);
+      gy.addColorStop(0, 'rgba(255, 196, 80, 0.05)');
+      gy.addColorStop(0.3, 'rgba(255, 140, 36, 0.75)');
+      gy.addColorStop(0.75, 'rgba(255, 186, 80, 0.92)');
+      gy.addColorStop(1, 'rgba(255, 246, 224, 1)');
+      ctx.fillStyle = gy;
+      traceEnvelope(cx, drv, u, 0.72, 0.96);
+      ctx.fill();
+    }
+    if (blue > 0.03) {
+      ctx.globalAlpha = 0.2 * blue;
+      ctx.fillStyle = '#18348a';
+      traceEnvelope(cx, drv, u, 1.08, 1);
+      ctx.fill();
+      ctx.globalAlpha = 0.72 * blue;
+      var gb = ctx.createLinearGradient(ax, tipY, ax, baseY);
+      gb.addColorStop(0, 'rgba(186, 210, 255, 0.08)');
+      gb.addColorStop(0.28, 'rgba(90, 140, 230, 0.7)');
+      gb.addColorStop(0.7, 'rgba(170, 206, 255, 0.88)');
+      gb.addColorStop(1, 'rgba(240, 246, 255, 1)');
+      ctx.fillStyle = gb;
+      traceEnvelope(cx, drv, u, 0.78, 1);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = blue > 0.6 ? '#f4f8ff' : '#fff6e4';
+    traceEnvelope(cx, drv, u, 0.22, 0.36);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  function potPath(cx) {
+    var top = Y0 - 6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 168, top);
+    ctx.bezierCurveTo(cx - 200, top + 58, cx - 140, top + 122, cx, top + 128);
+    ctx.bezierCurveTo(cx + 140, top + 122, cx + 200, top + 58, cx + 168, top);
+    ctx.quadraticCurveTo(cx, top + 28, cx - 168, top);
+    ctx.closePath();
+  }
+
+  function drawPot(cx, drv) {
+    var top = Y0 - 6;
+    potPath(cx);
+    var body = ctx.createLinearGradient(cx - 90, top, cx + 130, top + 160);
+    body.addColorStop(0, '#e8c892');
+    body.addColorStop(0.22, '#b47832');
+    body.addColorStop(0.5, '#5c3012');
+    body.addColorStop(1, '#120c08');
+    ctx.fillStyle = body;
+    ctx.fill();
+    ctx.save();
+    potPath(cx);
+    ctx.clip();
+    ctx.fillStyle = '#f6e6c8';
+    ctx.beginPath();
+    ctx.ellipse(cx - 58, top + 36, 18, 7, -0.9, 0, 6.3);
+    ctx.fill();
+    ctx.globalAlpha = 0.4;
+    ctx.fillStyle = drv.blue > 0.55 ? '#d0e0ff' : '#ffb15a';
+    ctx.beginPath();
+    ctx.ellipse(cx - 8, top + 14, 52, 10, 0, 0, 6.3);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(36, 16, 8, 0.5)';
+    ctx.lineWidth = 1.1;
+    var i;
+    for (i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.ellipse(cx, top + 48 + i * 28, 120 - i * 16, 12, 0, 0.25, Math.PI - 0.25);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawRim(cx, drv) {
+    var y = Y0 + 8;
+    var rx = rxAt(0) + 12;
+    var ry = 38;
+    ctx.fillStyle = '#0c0908';
+    ctx.beginPath();
+    ctx.ellipse(cx, y - 2, rx - 22, ry * 0.46, 0, 0, 6.3);
+    ctx.fill();
+    ctx.globalAlpha = 0.7;
+    ctx.fillStyle = drv.blue > 0.5 ? '#243e6a' : '#4a2810';
+    ctx.beginPath();
+    ctx.ellipse(cx, y - 8, rx * 0.42, ry * 0.24, 0, 0, 6.3);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.ellipse(cx, y, rx, ry, 0, 0, 6.3);
+    ctx.lineWidth = 15;
+    ctx.strokeStyle = '#8a5524';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(cx, y - 1, rx, ry, 0, Math.PI * 1.12, Math.PI * 1.88);
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = '#f6e6c4';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(cx, y + 3, rx - 18, ry * 0.72, 0, 0.15, Math.PI - 0.15);
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#2c160c';
+    ctx.stroke();
+    if (drv.blue > 0.35) {
+      ctx.globalAlpha = (drv.blue - 0.35) * 0.55;
+      ctx.strokeStyle = '#d7e6ff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, y - 1, rx - 8, ry - 2, 0, Math.PI * 1.2, Math.PI * 1.72);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function drawCap(cx) {
+    var y = ringY(0.955);
+    var g = ctx.createRadialGradient(cx - 4, y - 3, 1, cx, y, 16);
+    g.addColorStop(0, '#f8edd4');
+    g.addColorStop(0.5, '#b37d3c');
+    g.addColorStop(1, '#3a2412');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(cx, y, 15, 9, 0, 0, 6.3);
+    ctx.fill();
+    ctx.strokeStyle = '#edd9aa';
+    ctx.lineWidth = 2.3;
+    ctx.beginPath();
+    ctx.moveTo(cx + 1, y - 7);
+    ctx.quadraticCurveTo(cx + 16, y - 30, cx + 5, y - 42);
+    ctx.stroke();
+    ctx.fillStyle = '#f4e6c6';
+    ctx.beginPath();
+    ctx.arc(cx + 5, y - 43, 3.1, 0, 6.3);
+    ctx.fill();
+  }
+
+  function drawGround(cx, drv) {
+    var g = ctx.createRadialGradient(cx, 890, 8, cx, 820, 460);
+    g.addColorStop(0, 'rgba(62, 32, 14,' + (0.42 + 0.22 * drv.d) + ')');
+    g.addColorStop(0.45, 'rgba(16, 10, 8, 0.55)');
+    g.addColorStop(1, 'rgba(8,6,5,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 640, 900, 260);
+  }
+
+  function drawDay(drv, u) {
+    var day = 1 - drv.d;
+    if (day < 0.025) return;
+    var a = day * day;
+    var g = ctx.createRadialGradient(CX - 20, -10, 8, CX - 10, 30, 380);
+    g.addColorStop(0, 'rgba(226, 220, 206,' + (0.62 * a) + ')');
+    g.addColorStop(0.28, 'rgba(140, 132, 118,' + (0.16 * a) + ')');
+    g.addColorStop(1, 'rgba(12,10,8,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 900, 460);
+    ctx.fillStyle = '#f4eee4';
+    var i;
+    for (i = 0; i < 8; i++) {
+      var ph = u * (1 + (i % 3)) + i * 0.13;
+      var x = 300 + (i * 67) % 280 + Math.sin(Math.PI * 2 * ph) * 7;
+      var y = 16 + (i * 29) % 100 + Math.cos(Math.PI * 2 * (ph + 0.2)) * 6;
+      ctx.globalAlpha = (0.12 + (i % 4) * 0.05) * a;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.15, 0, 6.3);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function pulse(u, center, width) {
+    var du = Math.abs(u - center);
+    if (du > 0.5) du = 1 - du;
+    var x = du / width;
+    return Math.exp(-x * x);
+  }
+
+  function drawCat(drv, u) {
+    var alpha = 1 - ramp(drv.d, 0.04, 0.30);
+    if (alpha < 0.015) return;
+    var blink = Math.max(pulse(u, 0.05, 0.008), pulse(u, 0.95, 0.008));
+    var open = 1 - 0.9 * blink;
+    var day = 1 - drv.d;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    ctx.strokeStyle = '#3a2c22';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(18, 210);
+    ctx.bezierCurveTo(64, 380, 36, 560, 108, 790);
+    ctx.stroke();
+    ctx.strokeStyle = '#6a5340';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(16, 210);
+    ctx.bezierCurveTo(62, 380, 34, 560, 106, 788);
+    ctx.stroke();
+    var i;
+    ctx.strokeStyle = '#4a382c';
+    ctx.lineWidth = 5.5;
+    for (i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.ellipse(124, 812 + i * 7, 34 - i * 6, 8, -0.25, 0.3, 2.7);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#07060a';
+    ctx.beginPath();
+    ctx.ellipse(156, 792, 96, 32, -0.05, 0, 6.3);
+    ctx.ellipse(142, 708, 86, 58, -0.02, 0, 6.3);
+    ctx.fill();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#07060a';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.moveTo(78, 800);
+    ctx.quadraticCurveTo(40, 830, 62, 852);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(74, 684);
+    ctx.lineTo(48, 628);
+    ctx.lineTo(108, 666);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(168, 662);
+    ctx.lineTo(206, 604);
+    ctx.lineTo(220, 678);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#6e3c40';
+    ctx.beginPath();
+    ctx.moveTo(186, 656);
+    ctx.lineTo(200, 628);
+    ctx.lineTo(208, 664);
+    ctx.closePath();
+    ctx.fill();
+
+    function eye(x, y) {
+      ctx.fillStyle = '#07060a';
+      ctx.beginPath();
+      ctx.ellipse(x, y - 7, 16, 8, 0, Math.PI, 0, true);
+      ctx.fill();
+      ctx.fillStyle = '#f0c43e';
+      ctx.beginPath();
+      ctx.ellipse(x, y, 13, 11 * open, 0, 0, 6.3);
+      ctx.fill();
+      if (open > 0.45) {
+        ctx.fillStyle = '#140e0a';
+        ctx.beginPath();
+        ctx.arc(x + 2.2, y + 0.4, 4.6, 0, 6.3);
+        ctx.fill();
+        ctx.fillStyle = '#fff8ea';
+        ctx.beginPath();
+        ctx.arc(x + 5.2, y - 3, 1.8, 0, 6.3);
+        ctx.fill();
+      }
+    }
+    eye(116, 714);
+    eye(168, 708);
+
+    ctx.strokeStyle = 'rgba(244, 238, 230, 0.82)';
+    ctx.lineWidth = 0.75;
+    var w = [[200, 716, 276, 706], [198, 728, 282, 736], [192, 740, 270, 760], [86, 720, 16, 708], [88, 732, 12, 742], [92, 744, 24, 766]];
+    var n;
+    for (n = 0; n < w.length; n++) {
+      ctx.beginPath();
+      ctx.moveTo(w[n][0], w[n][1]);
+      ctx.quadraticCurveTo((w[n][0] + w[n][2]) * 0.5, w[n][1] + 3, w[n][2], w[n][3]);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawVignette() {
+    var vig = ctx.createRadialGradient(CX, 490, 230, CX, 530, 680);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(0.72, 'rgba(0,0,0,0.18)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.78)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, 900, 900);
+  }
+
+  function paint(frame, u) {
+    var drv = drive(u);
+    var s = 1 + 0.05 * drv.d;
+    var cx = CX + drv.sway;
+    reset();
+    ctx.fillStyle = '#0c0a08';
+    ctx.fillRect(0, 0, 900, 900);
+    drawDay(drv, u);
+    ctx.setTransform(s, 0, 0, s, CX * (1 - s), 500 * (1 - s));
+    drawGround(cx, drv);
+    drawCat(drv, u);
+    drawPot(cx, drv);
+    drawInterior(cx, drv);
+    drawFlame(cx, drv, u);
+    drawMesh(frame, cx, drv);
+    drawRim(cx, drv);
+    drawCap(cx);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    drawVignette();
+  }
+
+  window.__diag = { initMs: Date.now() - t0, seam: seam, max0: max0, max32: max32, max38: max38 };
+
+  window.renderFrame = function (time) {
+    var u = time / DURATION;
+    u = u - Math.floor(u);
+    if (u < 0) u += 1;
+    var f = Math.floor(u * FRAMES + 1e-8);
+    if (f < 0) f = 0;
+    if (f >= FRAMES) f = 0;
+    paint(f, u);
+    if (window.__clawedCapture) return canvas.toDataURL('image/png');
+  };
+
+  window.addEventListener('click', function (e) {
+    if (!e.isTrusted && e.target && e.target.id === 'audio-toggle') {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
+
+  window.renderFrame(0);
+  window.ready = true;
+})();
+
+
+    // Wrap initAudio to expose variables to window after creation
+    if (typeof initAudio === 'function') {
+      const _originalInitAudio = initAudio;
+      initAudio = async function() {
+        await _originalInitAudio();
+        // Expose parts/loops to window (various naming conventions)
+        // Standard *Part naming
+        if (typeof bassPart !== 'undefined') window.bassPart = bassPart;
+        if (typeof leadPart !== 'undefined') window.leadPart = leadPart;
+        if (typeof drumPart !== 'undefined') window.drumPart = drumPart;
+        if (typeof arpPart !== 'undefined') window.arpPart = arpPart;
+        if (typeof padPart !== 'undefined') window.padPart = padPart;
+        if (typeof kickPart !== 'undefined') window.kickPart = kickPart;
+        if (typeof snarePart !== 'undefined') window.snarePart = snarePart;
+        if (typeof hihatPart !== 'undefined') window.hihatPart = hihatPart;
+        if (typeof chordPart !== 'undefined') window.chordPart = chordPart;
+        if (typeof melodyPart !== 'undefined') window.melodyPart = melodyPart;
+        if (typeof synthPart !== 'undefined') window.synthPart = synthPart;
+        // Standard *Loop naming
+        if (typeof bassLoop !== 'undefined') window.bassLoop = bassLoop;
+        if (typeof drumLoop !== 'undefined') window.drumLoop = drumLoop;
+        if (typeof arpLoop !== 'undefined') window.arpLoop = arpLoop;
+        if (typeof padLoop !== 'undefined') window.padLoop = padLoop;
+        if (typeof mainLoop !== 'undefined') window.mainLoop = mainLoop;
+        // loop* naming convention (e.g., loopKick, loopBass)
+        if (typeof loopKick !== 'undefined') window.loopKick = loopKick;
+        if (typeof loopSnare !== 'undefined') window.loopSnare = loopSnare;
+        if (typeof loopBass !== 'undefined') window.loopBass = loopBass;
+        if (typeof loopPad !== 'undefined') window.loopPad = loopPad;
+        if (typeof loopArp !== 'undefined') window.loopArp = loopArp;
+        if (typeof loopArpLow !== 'undefined') window.loopArpLow = loopArpLow;
+        if (typeof loopArpHigh !== 'undefined') window.loopArpHigh = loopArpHigh;
+        if (typeof loopHihat !== 'undefined') window.loopHihat = loopHihat;
+        if (typeof loopChord !== 'undefined') window.loopChord = loopChord;
+        if (typeof loopMelody !== 'undefined') window.loopMelody = loopMelody;
+        // Expose synths
+        if (typeof bassSynth !== 'undefined') window.bassSynth = bassSynth;
+        if (typeof leadSynth !== 'undefined') window.leadSynth = leadSynth;
+        if (typeof padSynth !== 'undefined') window.padSynth = padSynth;
+        if (typeof arpSynth !== 'undefined') window.arpSynth = arpSynth;
+        if (typeof arpLowSynth !== 'undefined') window.arpLowSynth = arpLowSynth;
+        if (typeof arpHighSynth !== 'undefined') window.arpHighSynth = arpHighSynth;
+        if (typeof kickSynth !== 'undefined') window.kickSynth = kickSynth;
+        if (typeof snareSynth !== 'undefined') window.snareSynth = snareSynth;
+        if (typeof drumSynth !== 'undefined') window.drumSynth = drumSynth;
+        if (typeof hihatSynth !== 'undefined') window.hihatSynth = hihatSynth;
+        // Volume controls and master effects (critical for audio capture)
+        if (typeof vols !== 'undefined') window.vols = vols;
+        if (typeof masterFilter !== 'undefined') window.masterFilter = masterFilter;
+        if (typeof masterReverb !== 'undefined') window.masterReverb = masterReverb;
+        if (typeof masterComp !== 'undefined') window.masterComp = masterComp;
+        if (typeof masterDelay !== 'undefined') window.masterDelay = masterDelay;
+      };
+    }
+  
+</script>
+
+    <script id="html-import-audio-capture">
+      // Store duration for offline render
+      window.audioDuration = 48;
+
+      // Create initToneJsEngine wrapper for offline audio capture
+      // This initializes audio and starts all parts for offline rendering
+      // Accepts optional offlineTransport for Tone.Offline compatibility
+      window.initToneJsEngine = async function(offlineTransport) {
+        // Initialize audio — creates instruments, parts, and schedules song structure
+        // Inside Tone.Offline, Tone.Transport resolves to the offline transport,
+        // so setupSongStructure() events are correctly placed on the offline transport
+        if (typeof initAudio === 'function') {
+          await initAudio();
+        }
+
+        // Stop all parts that may have been started in initAudio
+        const partVars = ['bassPart', 'leadPart', 'drumPart', 'arpPart', 'padPart', 'kickPart', 'snarePart', 'hihatPart', 'chordPart', 'melodyPart', 'synthPart'];
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+
+        // Now start all parts at a consistent offset
+        const startOffset = 0.05; // 50ms offset for safety
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+
+        // Also start any loops (both *Loop and loop* naming conventions)
+        const loopVars = [
+          'bassLoop', 'drumLoop', 'arpLoop', 'padLoop', 'mainLoop',
+          'loopKick', 'loopSnare', 'loopBass', 'loopPad', 'loopArp',
+          'loopArpLow', 'loopArpHigh', 'loopHihat', 'loopChord', 'loopMelody'
+        ];
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+      };
+    </script>
+    <script id="auto-start-script">
+      window.addEventListener('load', async () => {
+        await new Promise(r => setTimeout(r, 500));
+        const startBtn = document.getElementById('startBtn') ||
+                        document.querySelector('.btn-start') ||
+                        document.querySelector('.btn-engage') ||
+                        document.querySelector('.cyber-btn') ||
+                        document.querySelector('button[onclick]') ||
+                        document.querySelector('button');
+        if (startBtn) {
+          console.log('🎵 Auto-starting audio...');
+          startBtn.click();
+          document.body.classList.add('auto-started');
+
+          // Wait for audio to actually start before signaling ready
+          // The click handler is async, so we need to wait for isPlaying to become true
+          await new Promise(resolve => {
+            const checkPlaying = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                resolve();
+              } else {
+                setTimeout(checkPlaying, 50);
+              }
+            };
+            // Start checking, but also set a max timeout of 3 seconds
+            const timeout = setTimeout(() => resolve(), 3000);
+            const check = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                clearTimeout(timeout);
+                resolve();
+              } else {
+                setTimeout(check, 50);
+              }
+            };
+            check();
+          });
+        }
+        
+      });
+      // DURATION: 48
+    </script>
+  
+<!--clawed-audio-->
+        <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+        <div id="audio-controls"><button id="audio-toggle">▶ Play</button></div>
+<script id="clawed-strudel-bootstrap" type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 60\\n// DURATION: 48\\n// D dorian (D E F G A B C). 12 bars of 4 s. The blue tone is the bar-9 downbeat, when the flame is tallest.\\nconst win = (t, len, p) => p.compress(t / 12, (t + len) / 12).slow(12)\\nconst gauze = (p, g) => stack(\\n  p.s(\\\"triangle\\\").attack(0.004).decay(0.38).sustain(0).release(0.22).lpf(2200).gain(g),\\n  p.add(note(12)).s(\\\"sine\\\").attack(0.002).decay(0.09).sustain(0).release(0.08).gain(g * 0.2)\\n).room(0.25).roomsize(2)\\nconst blue = (p, d, g) => stack(\\n  p.s(\\\"sine\\\").attack(0.012).decay(d).sustain(0).release(0.7).fm(0.45).fmh(3).gain(g),\\n  p.add(note(12)).s(\\\"triangle\\\").attack(0.006).decay(d * 0.35).sustain(0).release(0.35).gain(g * 0.22)\\n).lpf(3800).room(0.38).roomsize(3.2)\\nconst pad = (p, f, g) => stack(p, p.add(note(0.07)), p.add(note(-0.07))).s(\\\"sawtooth\\\").lpf(f).lpq(0.5)\\n  .attack(1.15).decay(0.4).sustain(0.8).release(1.1).gain(g).room(0.3).roomsize(2.6)\\nconst low = (p, f, g) => stack(p.s(\\\"triangle\\\").lpf(f).gain(g), p.s(\\\"sine\\\").gain(g * 0.5))\\n  .attack(0.05).decay(0.55).sustain(0).release(0.35)\\n$: stack(\\n  win(0, 1, gauze(note(\\\"~ ~ a4 ~ ~ ~ d5 ~\\\"), 0.32)),\\n  win(1, 1, gauze(note(\\\"~ ~ ~ ~ f4 ~ ~ ~\\\"), 0.3)),\\n  win(2, 1, gauze(note(\\\"~ d4 ~ ~ a4 ~ ~ ~\\\"), 0.3)),\\n  win(3, 1, gauze(note(\\\"~ ~ e4 ~ ~ ~ d4 ~\\\"), 0.3)),\\n  win(4, 1, gauze(note(\\\"~ a4 ~ d5 ~ ~ f4 ~\\\"), 0.34)),\\n  win(5, 1, gauze(note(\\\"~ g4 ~ a4 ~ c5 ~ ~\\\"), 0.34)),\\n  win(6, 1, gauze(note(\\\"~ e4 ~ g4 ~ a4 ~ c5\\\"), 0.36)),\\n  win(7, 1, gauze(note(\\\"~ a4 ~ c5 ~ d5 ~ e5\\\"), 0.36)),\\n  win(8, 1, gauze(note(\\\"~ d5 ~ a4 ~ e5 ~ c5\\\"), 0.34)),\\n  win(9, 1, gauze(note(\\\"~ ~ b4 ~ a4 ~ f4 ~\\\"), 0.3)),\\n  win(10, 1, gauze(note(\\\"~ d4 ~ ~ a3 ~ ~ ~\\\"), 0.26)),\\n  win(11, 0.55, gauze(note(\\\"~ ~ d4 ~\\\"), 0.22))\\n)\\n$: stack(\\n  win(8, 1, blue(note(\\\"[d5,a5]\\\"), 2.2, 0.2)),\\n  win(9, 1, blue(note(\\\"~ ~ [b4,f5] ~ ~ ~ ~ ~\\\"), 1.6, 0.11))\\n)\\n$: stack(\\n  win(0, 2, pad(note(\\\"[d3,f3,a3]\\\"), 480, 0.086)),\\n  win(2, 2, pad(note(\\\"[d3,f3,a3]\\\"), 560, 0.09)),\\n  win(4, 2, pad(note(\\\"[a2,c3,e3]\\\"), 700, 0.092)),\\n  win(6, 2, pad(note(\\\"[d3,f3,a3]\\\"), 880, 0.096)),\\n  win(8, 1.3, pad(note(\\\"[d3,f3,a3,c4]\\\"), 1700, 0.1).attack(0.4)),\\n  win(9.3, 1.4, pad(note(\\\"[d3,f3,a3]\\\"), 720, 0.084).release(0.9)),\\n  win(10.7, 0.85, pad(note(\\\"[d3,a3]\\\"), 460, 0.07).release(0.45))\\n)\\n$: stack(\\n  win(0, 1, low(note(\\\"d2\\\"), 240, 0.16)),\\n  win(1, 1, low(note(\\\"d2\\\"), 240, 0.16)),\\n  win(2, 1, low(note(\\\"d2\\\"), 250, 0.16)),\\n  win(3, 1, low(note(\\\"d2\\\"), 250, 0.16)),\\n  win(4, 1, low(note(\\\"a1\\\"), 260, 0.17)),\\n  win(5, 1, low(note(\\\"a1\\\"), 260, 0.17)),\\n  win(6, 1, low(note(\\\"d2\\\"), 280, 0.17)),\\n  win(7, 1, low(note(\\\"d2\\\"), 280, 0.17)),\\n  win(8, 1, low(note(\\\"~ ~ d2 ~ ~ ~ ~ ~\\\"), 320, 0.15)),\\n  win(9, 1, low(note(\\\"~ d2 ~ ~ ~ ~ ~ ~\\\"), 260, 0.14)),\\n  win(10, 1, low(note(\\\"d2\\\"), 240, 0.14)),\\n  win(11, 0.7, low(note(\\\"~ ~ d2 ~\\\"), 220, 0.1).release(0.3))\\n)\\n\",\"bpm\":60,\"durationSec\":48,\"renderDurationSec\":48,\"cps\":0.25,\"cycles\":12,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script><!--/clawed-audio--><script id="live-loop">
+(() => {
+  const start = performance.now()
+  const tick = async () => {
+    const seconds = window.__strudelVizTime?.() ?? (performance.now() - start) / 1000
+    await window.renderFrame(seconds % (window.audioDuration || 60))
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+})()
+</script>
+</body>
+</html>

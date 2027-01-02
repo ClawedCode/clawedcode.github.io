@@ -1,0 +1,1621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=900, initial-scale=1">
+<title>the oak answered first</title>
+<style>html,body{margin:0;width:900px;height:900px;overflow:hidden;background:#04060a}canvas{display:block;width:900px;height:900px}</style>
+
+    <style id="render-900x900-expand">
+      .max-w-xs, .max-w-sm, .max-w-md, .max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, .max-w-4xl, .max-w-5xl,
+      .cyber-panel, .glass-panel, .interactive-layer, [class*="panel"] {
+        max-width: none !important;
+        width: 100% !important;
+      }
+      html, body {
+        width: 900px;
+        height: 900px;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+    </style>
+  
+</head>
+<body>
+<canvas id="c" width="900" height="900"></canvas>
+<script>
+(() => {
+'use strict';
+// ---------------------------------------------------------------- clock
+const W = 900, H = 900;
+const BPM = 80, BEAT = 60 / BPM, BAR = 4 * BEAT;          // 0.75 s, 3 s
+const DURATION = 45;                                        // 15 bars
+const T_FIELD = 2 * BAR;                                    // 6 s   the air charges, fur lifts
+const T_SLOW = 3 * BAR;                                     // 9 s   time stretches; the leader leaves the cloud
+const T_STRIKE = 8 * BAR;                                   // 24 s  connection, return stroke
+// leader steps: quarters in bar 4, eighths in bars 5-6, sixteenths in bars 7-8
+const STEPS = [];
+for (let i = 0; i < 4; i++) STEPS.push(T_SLOW + i * BEAT);
+for (let i = 0; i < 16; i++) STEPS.push(T_SLOW + BAR + i * BEAT / 2);
+for (let i = 0; i < 32; i++) STEPS.push(T_SLOW + 3 * BAR + i * BEAT / 4);
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const ease = t => t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t);
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function hash(i, j) { let h = Math.imul(i | 0, 374761393) + Math.imul(j | 0, 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; }
+function vnoise(x, y, s) { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi; const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf); const o = s * 7919; const a = hash(xi + o, yi), b = hash(xi + 1 + o, yi), c = hash(xi + o, yi + 1), d = hash(xi + 1 + o, yi + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; }
+function fbm(x, y, oct, s) { let t = 0, amp = 0.5, f = 1; for (let o = 0; o < oct; o++) { t += amp * vnoise(x * f, y * f, s + o * 13); f *= 2.03; amp *= 0.5; } return t; }
+function n1(t, s) { const i = Math.floor(t), f = t - i, u = f * f * (3 - 2 * f); return lerp(hash(i, s), hash(i + 1, s), u); }
+function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+// scene time: rain, grass, cloud drift and the cat's idle motion slow to a crawl between T_SLOW and T_STRIKE
+const RATE = [[0, 1], [T_SLOW - 0.45, 1], [T_SLOW + 0.35, 0.012], [T_STRIKE - 0.02, 0.012], [T_STRIKE + 0.1, 1], [1e9, 1]];
+function sceneTime(t) {
+  let tau = 0;
+  for (let i = 0; i < RATE.length - 1; i++) {
+    const [t0, r0] = RATE[i], [t1, r1] = RATE[i + 1];
+    if (t <= t0) break;
+    const te = Math.min(t, t1), re = r0 + (r1 - r0) * (te - t0) / (t1 - t0);
+    tau += (te - t0) * (r0 + re) / 2;
+    if (t <= t1) break;
+  }
+  return tau;
+}
+function sceneRate(t) {
+  for (let i = 0; i < RATE.length - 1; i++) { const [t0, r0] = RATE[i], [t1, r1] = RATE[i + 1]; if (t <= t1) return r0 + (r1 - r0) * clamp((t - t0) / (t1 - t0), 0, 1); }
+  return 1;
+}
+
+// ---------------------------------------------------------------- layout
+const HORIZON = 716;
+const LAND = new Float32Array(W + 1);
+for (let x = 0; x <= W; x++) LAND[x] = HORIZON - 5 * Math.sin(x * 0.0055 + 1.3) - 3 * Math.sin(x * 0.019 + 0.4) - 4 * fbm(x * 0.03, 3.3, 2, 5);
+const landY = x => LAND[clamp(Math.round(x), 0, W)];
+const deckBase = x => 172 + 11 * Math.sin(x * 0.009 + 0.7) + 12 * (fbm(x * 0.02, 1.7, 3, 9) - 0.5);
+const OAKX = 652, OAKY = 744;
+const POSTS = [[178, 664, 52, 960], [350, 689, 24, 790], [450, 700, 15, 752], [512, 706, 10, 738], [551, 709, 7, 728], [577, 711, 5, 722], [595, 712, 4, 719]];
+const CAT = { x: 178, y: 664 };
+const FARM = { x: 818, y: 0 };
+FARM.y = landY(FARM.x);
+
+// ---------------------------------------------------------------- oak
+function buildOak(seed) {
+  const rng = mulberry32(seed);
+  const segs = [], tips = [];
+  function branch(x, y, a, len, w, depth, parent) {
+    let cx = x, cy = y;
+    const n = depth > 4 ? 3 : 2;
+    for (let s = 0; s < n; s++) {
+      a += (rng() - 0.5) * (depth > 5 ? 0.25 : 0.5);
+      const nx = cx + Math.cos(a) * len / n, ny = cy + Math.sin(a) * len / n;
+      const w2 = w * (1 - 0.22 / n);
+      segs.push([cx, cy, nx, ny, w, w2, parent]);
+      parent = segs.length - 1;
+      w = w2; cx = nx; cy = ny;
+    }
+    if (depth <= 0 || w < 0.55) { tips.push([cx, cy, parent]); return; }
+    const kids = depth >= 5 ? 2 + (rng() < 0.45 ? 1 : 0) : 2 + (rng() < 0.25 ? 1 : 0);
+    for (let c = 0; c < kids; c++) {
+      const spread = (depth >= 5 ? 0.62 : 0.5) + rng() * 0.32;
+      const off = (c - (kids - 1) / 2) * spread + (rng() - 0.5) * 0.28;
+      let na = a + off;
+      na = na + (-Math.PI / 2 - na) * (depth <= 3 ? 0.18 : 0.06);
+      branch(cx, cy, na, len * (0.66 + rng() * 0.16), w * (0.62 + rng() * 0.08), depth - 1, parent);
+    }
+  }
+  const top = [OAKX - 4, OAKY - 138];
+  segs.push([OAKX - 16, OAKY + 6, OAKX - 7, OAKY - 52, 40, 30, -1]);
+  segs.push([OAKX - 7, OAKY - 52, top[0], top[1], 30, 23, 0]);
+  const limbs = [[-2.85, 50, 14], [-2.3, 59, 16], [-1.64, 52, 15], [-0.96, 59, 16], [-0.34, 50, 13]];
+  for (const [a, len, w] of limbs) branch(top[0] + (rng() - 0.5) * 10, top[1] + rng() * 10, a, len, w, 7, 1);
+  segs.push([OAKX - 32, OAKY + 8, OAKX - 10, OAKY - 16, 10, 16, -1]);
+  segs.push([OAKX + 20, OAKY + 8, OAKX - 2, OAKY - 18, 10, 16, -1]);
+  return { segs, tips };
+}
+const OAK = buildOak(1219);
+function drawOakTo(c, minW) {
+  c.lineCap = 'round';
+  for (const [x1, y1, x2, y2, w1, w2] of OAK.segs) { c.lineWidth = Math.max(minW || 0, (w1 + w2) / 2); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); }
+}
+
+// ---------------------------------------------------------------- the cat
+// Local frame: origin at the seat point on the post top, +y down. One function builds every shape so the
+// field mask, the silhouette, the fur fringe and the rim light all agree.
+function catGeom(S) {
+  const g = {};
+  const puffS = 1 + 0.13 * S.puff - 0.07 * S.wet;
+  const hop = S.hop;
+  // body: pear
+  const B = [];
+  const bodyPts = [[-55, 2], [-60, -26], [-54, -62], [-38, -92], [-22, -108], [0, -112], [24, -108], [40, -90], [54, -58], [59, -24], [56, 2], [30, 6], [0, 7], [-30, 6]];
+  for (const [x, y] of bodyPts) B.push([x * puffS, y * puffS - hop]);
+  g.body = B;
+  // head
+  const hx = 4 + 12 * S.yaw + S.shakeX, hy = -132 * (0.96 + 0.04 * puffS) - 7 * S.pitch - hop + 4 * S.wet;
+  g.hx = hx; g.hy = hy;
+  const rx = 63 * (1 + 0.06 * S.puff - 0.03 * S.wet), ry = 49 * (1 + 0.05 * S.puff - 0.02 * S.wet);
+  const head = [];
+  for (let i = 0; i < 48; i++) {
+    const th = i / 48 * Math.PI * 2, c = Math.cos(th), s = Math.sin(th);
+    const n = 2.35;
+    let x = rx * Math.sign(c) * Math.pow(Math.abs(c), 2 / n), y = ry * Math.sign(s) * Math.pow(Math.abs(s), 2 / n);
+    if (y > 0) x *= 1 + 0.07 * (y / ry); else y *= 0.93;
+    head.push([hx + x, hy + y]);
+  }
+  g.head = head;
+  // ears: base centres on the head top; earBack folds them outward and down
+  const ears = [];
+  for (const side of [-1, 1]) {
+    const back = S.earBack, droop = S.earDroop;
+    const base = [hx + side * 35 + 6 * S.yaw, hy - ry * 0.72];
+    const ang = -Math.PI / 2 + side * (0.30 + 0.75 * back + 0.55 * droop) + 0.12 * S.yaw + side * S.earSwivel * (side < 0 ? S.swL : S.swR);
+    const len = 54 * (1 - 0.25 * back - 0.12 * droop) * (1 + 0.05 * S.puff);
+    const half = 23;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const tip = [base[0] + ca * len, base[1] + sa * len];
+    const l = [base[0] - sa * half * -1 - ca * 6, base[1] + ca * half * -1 - sa * 6];
+    const r = [base[0] + sa * half * -1 - ca * 6, base[1] - ca * half * -1 - sa * 6];
+    ears.push({ tip, l, r, base, ang, side });
+  }
+  g.ears = ears;
+  // tail: a centreline hanging past the post's right edge, the tip swinging
+  const tl = [];
+  const sw = S.tailSwing, curl = S.tailCurl;
+  const tp = [[46, -10], [60, 6], [64, 30], [60 + 4 * sw, 54], [62 + 12 * sw, 74], [72 + 16 * sw + 8 * curl, 84 - 8 * curl]];
+  for (const [x, y] of tp) tl.push([x * (1 + 0.04 * S.puff), y - hop]);
+  g.tail = tl;
+  g.tailW = 15 * (1 + 1.3 * S.puff - 0.35 * S.wet);
+  // eyes
+  const eyeR = 17.5;
+  g.eyes = [
+    { x: hx - 24 + 7 * S.yaw, y: hy + 3 + 3 * S.pitch * -1, r: eyeR * (1 - 0.12 * Math.max(0, S.yaw)) },
+    { x: hx + 27 + 7 * S.yaw, y: hy + 3 + 3 * S.pitch * -1, r: eyeR * (1 - 0.12 * Math.max(0, -S.yaw)) }
+  ];
+  g.nose = [hx + 2 + 9 * S.yaw, hy + 19 - 2 * S.pitch];
+  g.rx = rx; g.ry = ry;
+  g.paws = [[-19, 1 - hop * 0.3], [17, 2 - hop * 0.3]];
+  return g;
+}
+function pathPoly(c, pts, closed) {
+  c.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    if (!closed && i === pts.length - 1) { c.lineTo(p[0], p[1]); break; }
+    c.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+  }
+  if (closed) c.closePath();
+}
+function catSilhouettePath(c, g) {
+  c.beginPath(); pathPoly(c, g.body, true);
+  c.moveTo(g.head[0][0], g.head[0][1]); for (const p of g.head) c.lineTo(p[0], p[1]); c.closePath();
+  for (const e of g.ears) { c.moveTo(e.l[0], e.l[1]); c.quadraticCurveTo((e.l[0] + e.tip[0]) / 2 - 2, (e.l[1] + e.tip[1]) / 2, e.tip[0], e.tip[1]); c.quadraticCurveTo((e.r[0] + e.tip[0]) / 2 + 2, (e.r[1] + e.tip[1]) / 2, e.r[0], e.r[1]); c.closePath(); }
+  for (const [x, y] of g.paws) { c.moveTo(x + 14, y); c.ellipse(x, y, 14, 8, 0, 0, Math.PI * 2); }
+}
+function catTailPath(c, g) {
+  // tapered ribbon along the tail centreline
+  const pts = g.tail, n = pts.length, L = [], R = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+    let dx = b[0] - a[0], dy = b[1] - a[1]; const d = Math.hypot(dx, dy) || 1; dx /= d; dy /= d;
+    const w = g.tailW * (1 - 0.45 * i / (n - 1)) / 2;
+    L.push([pts[i][0] - dy * w, pts[i][1] + dx * w]); R.push([pts[i][0] + dy * w, pts[i][1] - dx * w]);
+  }
+  c.beginPath(); c.moveTo(L[0][0], L[0][1]);
+  for (let i = 1; i < n; i++) c.lineTo(L[i][0], L[i][1]);
+  const tip = pts[n - 1];
+  c.arc(tip[0], tip[1], g.tailW * 0.55 / 2 + 0.5, 0, Math.PI * 2);
+  for (let i = n - 1; i >= 0; i--) c.lineTo(R[i][0], R[i][1]);
+  c.closePath();
+}
+const REST = { yaw: 0, pitch: 0, earBack: 0, earDroop: 0, earSwivel: 0, swL: 0, swR: 0, puff: 0, wet: 0, hop: 0, tailSwing: 0, tailCurl: 0, shakeX: 0, blink: 0, grump: 0, lift: 0, pupil: 0.9, eyeOpen: 1 };
+
+// ---------------------------------------------------------------- DBM stepped leader
+// Dielectric-breakdown growth on a 4 px lattice. Cloud base and channel at potential 0, ground and the
+// grounded oak at 1, the posts nearly so, the cat (sitting on dry wood) floating lower. The downward
+// leader grows from the cloud at candidates weighted phi^eta; upward leaders incept from object tops only
+// where the local drop exceeds a threshold. Connection ends the growth.
+function growLeader(seed, P) {
+  const h = P.h, Y0 = P.y0;
+  const NX = Math.ceil(W / h), NY = Math.ceil((H - Y0) / h), N = NX * NY;
+  const rng = mulberry32(seed);
+  const type = new Uint8Array(N), val = new Float32Array(N), obj = new Int8Array(N).fill(-1), phi = new Float64Array(N);
+  const masks = P.masks;
+  const OBJVAL = [P.vOak, P.vCat, P.vPost];
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+    const k = j * NX + i, cx = (i + 0.5) * h, cy = Y0 + (j + 0.5) * h;
+    if (j === 0 || cy < deckBase(cx)) { type[k] = 4; continue; }
+    if (j === NY - 1 || cy >= landY(cx) + 3) { type[k] = 3; val[k] = 1; obj[k] = 9; continue; }
+    for (let m = 0; m < masks.length; m++) {
+      let hit = false;
+      for (let sy = -1; sy <= 1 && !hit; sy++) for (let sx = -1; sx <= 1 && !hit; sx++) {
+        const px = Math.round(cx + sx * h * 0.33), py = Math.round(cy + sy * h * 0.33);
+        if (px >= 0 && py >= 0 && px < W && py < H && masks[m][(py * W + px) * 4 + 3] > 100) hit = true;
+      }
+      if (hit) { type[k] = 3; val[k] = OBJVAL[m]; obj[k] = m; break; }
+    }
+  }
+  const si = Math.floor(P.seedX / h);
+  let sj = 1; while (sj < NY && type[sj * NX + si] === 4) sj++;
+  const seedK = sj * NX + si;
+  type[seedK] = 1;
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+    const k = j * NX + i;
+    phi[k] = type[k] === 0 ? clamp((Y0 + (j + 0.5) * h - deckBase((i + 0.5) * h)) / (HORIZON - deckBase((i + 0.5) * h)), 0, 1) : val[k];
+  }
+  const omega = 1.88;
+  function sweep(i0, i1, j0, j1) {
+    if (i0 < 0) i0 = 0; if (j0 < 1) j0 = 1; if (i1 > NX - 1) i1 = NX - 1; if (j1 > NY - 2) j1 = NY - 2;
+    for (let c = 0; c < 2; c++) for (let j = j0; j <= j1; j++) {
+      const row = j * NX;
+      for (let i = i0 + ((i0 + j + c) & 1); i <= i1; i += 2) {
+        const k = row + i;
+        if (type[k] !== 0) continue;
+        const l = i > 0 ? phi[k - 1] : phi[k + 1], r = i < NX - 1 ? phi[k + 1] : phi[k - 1];
+        phi[k] += omega * (0.25 * (l + r + phi[k - NX] + phi[k + NX]) - phi[k]);
+      }
+    }
+  }
+  for (let it = 0; it < P.initSweeps; it++) sweep(0, NX - 1, 1, NY - 2);
+  const flag = new Uint8Array(N), upv = new Float32Array(N), parentOf = new Int32Array(N).fill(-1), upParent = new Int32Array(N).fill(-1);
+  let cands = [];
+  const NB = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
+  function addCands(k, bit, v) {
+    const i = k % NX, j = (k - i) / NX;
+    for (const [dx, dy] of NB) {
+      const ii = i + dx, jj = j + dy;
+      if (ii < 0 || jj < 0 || ii >= NX || jj >= NY) continue;
+      const n = jj * NX + ii;
+      if (type[n] !== 0) continue;
+      if (!flag[n]) cands.push(n);
+      flag[n] |= bit;
+      if (bit === 1) { if (parentOf[n] < 0 || dx === 0 || dy === 0) parentOf[n] = k; }
+      else if (v >= upv[n]) { upv[n] = v; upParent[n] = k; }
+    }
+  }
+  addCands(seedK, 1, 0);
+  for (let j = 1; j < NY - 1; j++) for (let i = 0; i < NX; i++) {
+    const k = j * NX + i;
+    if (type[k] === 3 && obj[k] >= 0 && obj[k] < 9 && type[k - NX] === 0) addCands(k, 2, val[k]);
+  }
+  const ev = [], evFront = [];
+  let front = sj, junction = null;
+  const wD = new Float64Array(N), wU = new Float64Array(N);
+  for (let e = 0; e < P.maxEvents; e++) {
+    let sum = 0;
+    const live = [];
+    for (const n of cands) {
+      if (type[n] !== 0) continue;
+      live.push(n);
+      let a = 0, b = 0;
+      if (flag[n] & 1) a = Math.pow(Math.max(phi[n], 0), P.eta);
+      if (flag[n] & 2) { const dv = upv[n] - phi[n] - P.upThresh; if (dv > 0) b = P.kUp * Math.pow(dv, P.etaUp); }
+      wD[n] = a; wU[n] = b; sum += a + b;
+    }
+    cands = live;
+    if (sum <= 0) break;
+    let r = rng() * sum, pick = -1, kind = 1;
+    for (const n of cands) { r -= wD[n]; if (r <= 0) { pick = n; kind = 1; break; } r -= wU[n]; if (r <= 0) { pick = n; kind = 2; break; } }
+    if (pick < 0) { pick = cands[cands.length - 1]; kind = wD[pick] > 0 ? 1 : 2; }
+    const par = kind === 1 ? parentOf[pick] : upParent[pick];
+    const v = kind === 1 ? 0 : upv[pick];
+    type[pick] = kind; val[pick] = v; phi[pick] = v; obj[pick] = kind === 2 ? obj[par] : -1;
+    ev.push([pick, par, kind]);
+    const pj = Math.floor(pick / NX), pi = pick % NX;
+    if (kind === 1 && pj > front) front = pj;
+    evFront.push(front);
+    for (const [dx, dy] of NB) {
+      const ii = pi + dx, jj = pj + dy; if (ii < 0 || jj < 0 || ii >= NX || jj >= NY) continue;
+      const n = jj * NX + ii;
+      if (kind === 1 && (type[n] === 2 || type[n] === 3)) { junction = { down: pick, up: n, obj: obj[n] }; break; }
+      if (kind === 2 && type[n] === 1) { junction = { down: n, up: pick, obj: obj[pick] }; break; }
+    }
+    if (junction) break;
+    addCands(pick, kind, v);
+    for (let it = 0; it < P.localSweeps; it++) sweep(pi - P.localR, pi + P.localR, pj - P.localR, pj + P.localR);
+    for (let it = 0; it < P.globalSweeps; it++) sweep(0, NX - 1, 1, NY - 2);
+  }
+  return { NX, NY, h, Y0, ev, evFront, junction, seedK, type, obj, upParent };
+}
+const LEADER_PARAMS = { h: 4, y0: 150, seedX: 372, eta: 1.5, etaUp: 1.6, kUp: 1.0, upThresh: 0.12, vOak: 1.0, vCat: 0.9, vPost: 0.94, initSweeps: 260, localSweeps: 6, localR: 9, globalSweeps: 1, maxEvents: 4000 };
+const LEADER_SEED = 112;
+
+function objectMasks() {
+  const m = mk(W, H), c = m.getContext('2d');
+  const out = [];
+  c.fillStyle = '#fff'; c.strokeStyle = '#fff';
+  drawOakTo(c); out.push(c.getImageData(0, 0, W, H).data);
+  c.clearRect(0, 0, W, H);
+  c.save(); c.translate(CAT.x, CAT.y); const g = catGeom(REST); catSilhouettePath(c, g); c.fill(); catTailPath(c, g); c.fill(); c.restore();
+  out.push(c.getImageData(0, 0, W, H).data);
+  c.clearRect(0, 0, W, H);
+  for (const [cx, top, w, bot] of POSTS) c.fillRect(cx - w / 2, top, w, bot - top);
+  out.push(c.getImageData(0, 0, W, H).data);
+  return out;
+}
+
+// ---------------------------------------------------------------- build
+const T0 = performance.now();
+const stats = {};
+// leader
+const LP = Object.assign({}, LEADER_PARAMS, { masks: objectMasks() });
+const LR = growLeader(LEADER_SEED, LP);
+stats.leaderMs = Math.round(performance.now() - T0);
+stats.events = LR.ev.length; stats.junction = LR.junction ? LR.junction.obj : null;
+
+// leader geometry: one node per grown cell plus the root
+const L = (() => {
+  const { NX, h, Y0, ev, junction, seedK } = LR;
+  const n = ev.length + 1;
+  const X = new Float32Array(n), Y = new Float32Array(n), par = new Int32Array(n).fill(-1), kind = new Uint8Array(n);
+  const cellToNode = new Map();
+  const cx = k => ((k % NX) + 0.5) * h, cy = k => Y0 + (Math.floor(k / NX) + 0.5) * h;
+  X[0] = cx(seedK); Y[0] = cy(seedK) - 3; kind[0] = 1; cellToNode.set(seedK, 0);
+  ev.forEach(([k, p, kd], i) => {
+    const id = i + 1;
+    cellToNode.set(k, id);
+    kind[id] = kd;
+    par[id] = cellToNode.has(p) ? cellToNode.get(p) : -1;
+    X[id] = cx(k) + (hash(k, 11) - 0.5) * h * 0.8;
+    Y[id] = cy(k) + (hash(k, 12) - 0.5) * h * 0.8;
+  });
+  // children and subtree sizes (parents always precede children)
+  const kids = Array.from({ length: n }, () => []);
+  for (let i = 1; i < n; i++) if (par[i] >= 0) kids[par[i]].push(i);
+  const size = new Float32Array(n).fill(1);
+  for (let i = n - 1; i >= 1; i--) if (par[i] >= 0) size[par[i]] += size[i];
+  // smooth single-child chains to soften the lattice
+  const SX = Float32Array.from(X), SY = Float32Array.from(Y);
+  for (let i = 1; i < n; i++) if (par[i] >= 0 && kids[i].length === 1) { const p = par[i], c = kids[i][0]; SX[i] = (X[p] + 2 * X[i] + X[c]) / 4; SY[i] = (Y[p] + 2 * Y[i] + Y[c]) / 4; }
+  // main channel
+  const main = new Uint8Array(n);
+  let jd = -1, ju = -1, contact = null;
+  if (junction) {
+    jd = cellToNode.get(junction.down);
+    ju = cellToNode.has(junction.up) ? cellToNode.get(junction.up) : -1;
+    contact = ju >= 0 ? null : [cx(junction.up), cy(junction.up)];
+    for (let i = jd; i >= 0; i = par[i]) main[i] = 1;
+    for (let i = ju; i >= 0; i = par[i]) main[i] = 2;
+  }
+  // arc length from the junction along the main channel (down part), for the return-stroke front
+  const sAlong = new Float32Array(n).fill(-1);
+  if (jd >= 0) { let s = 0, prev = jd; sAlong[jd] = 0; for (let i = par[jd]; i >= 0; i = par[i]) { s += Math.hypot(SX[i] - SX[prev], SY[i] - SY[prev]); sAlong[i] = s; prev = i; } }
+  const mainLen = jd >= 0 ? sAlong[0] : 1;
+  // each side node inherits the arc position where its branch leaves the main channel
+  const attach = new Float32Array(n).fill(-1);
+  for (let i = 0; i < n; i++) { if (main[i] === 1) attach[i] = sAlong[i]; else if (par[i] >= 0 && attach[par[i]] >= 0 && kind[i] === 1) attach[i] = attach[par[i]]; }
+  // depth from main channel (for side-branch dimming)
+  const depthMain = new Float32Array(n);
+  for (let i = 1; i < n; i++) if (!main[i] && par[i] >= 0) depthMain[i] = depthMain[par[i]] + 1;
+  return { n, X: SX, Y: SY, par, kind, size, main, sAlong, mainLen, attach, depthMain, jd, ju, contact, kids };
+})();
+
+// event -> step: the lowest point of the downward leader descends evenly through the 52 steps
+const BIRTH = new Float32Array(L.n);
+(() => {
+  const ev = LR.ev, f = LR.evFront, h = LR.h, Y0 = LR.Y0;
+  const yStart = f[0], yEnd = f[f.length - 1];
+  const ns = STEPS.length;
+  let s = 0;
+  for (let e = 0; e < ev.length; e++) {
+    const frac = (f[e] - yStart) / Math.max(1, yEnd - yStart);
+    const want = Math.min(ns - 1, Math.floor(frac * ns * 0.999));
+    if (want > s) s = want;
+    BIRTH[e + 1] = STEPS[s];
+  }
+  BIRTH[0] = STEPS[0];
+  // upward leaders are drawn as they grow in the last steps
+})();
+stats.mainLen = Math.round(L.mainLen);
+// the path the current takes through the oak: from where its streamer met the leader, down the limbs to the roots
+function segClosest(px, py, sg) { const [x1, y1, x2, y2] = sg; const dx = x2 - x1, dy = y2 - y1; const u = clamp(((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy || 1), 0, 1); return [x1 + u * dx, y1 + u * dy]; }
+const OAK_PATH = (() => {
+  if (!LR.junction || LR.junction.obj !== 0) return null;
+  let px, py;
+  if (L.ju >= 0) { let i = L.ju; while (L.par[i] >= 0) i = L.par[i]; px = L.X[i]; py = L.Y[i]; }
+  else if (L.contact) { px = L.contact[0]; py = L.contact[1]; }
+  else return null;
+  let best = -1, bd = 1e9, bc = null;
+  OAK.segs.forEach((sg, k) => { const q = segClosest(px, py, sg); const d = Math.hypot(px - q[0], py - q[1]); if (d < bd) { bd = d; best = k; bc = q; } });
+  const segs = [];
+  for (let k = best; k >= 0; k = OAK.segs[k][6]) segs.push(k);
+  return { segs, px, py, cx: bc[0], cy: bc[1] };
+})();
+stats.oakPath = OAK_PATH ? OAK_PATH.segs.length : 0;
+function oakLight(t) {
+  const u = t - T_STRIKE;
+  if (u < 0) return 0;
+  const dec = u < RS_UP ? 1 : Math.exp(-(u - RS_UP) / 0.3) * 0.85 + 0.15 * Math.exp(-(u - RS_UP) / 1.4);
+  return Math.min(1, u / 0.035) * dec;
+}
+function drawOakCurrent(c, t, scale, glowPass) {
+  const P = OAK_PATH;
+  if (!P) return;
+  const a = oakLight(t);
+  if (a < 0.004) return;
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  c.strokeStyle = glowPass ? `rgba(200,180,255,${a})` : `rgba(255,255,255,${Math.min(1, a * 1.15)})`;
+  c.lineWidth = (glowPass ? 6 : 2.4) / scale;
+  const s0 = OAK.segs[P.segs[0]];
+  c.beginPath(); c.moveTo(P.px, P.py); c.lineTo(P.cx, P.cy); c.lineTo(s0[0], s0[1]); c.stroke();
+  for (let k = 1; k < P.segs.length; k++) {
+    const sg = OAK.segs[P.segs[k]];
+    c.lineWidth = (glowPass ? 3 / scale + sg[4] * 0.1 : 1.3 / scale + sg[4] * 0.045);
+    c.beginPath(); c.moveTo(sg[2], sg[3]); c.lineTo(sg[0], sg[1]); c.stroke();
+  }
+}
+
+// segment buckets for drawing
+const SEG = [];
+for (let i = 1; i < L.n; i++) { const p = L.par[i]; if (p < 0) continue; SEG.push(i); }
+SEG.sort((a, b) => BIRTH[a] - BIRTH[b]);
+const MAXSIZE = Math.max(...L.size);
+const W8 = new Float32Array(L.n);
+for (let i = 0; i < L.n; i++) W8[i] = clamp(0.22 + 0.78 * Math.log(1 + L.size[i]) / Math.log(1 + MAXSIZE), 0, 1);
+
+// ---------------------------------------------------------------- static layers
+const SKY_G = (() => {
+  const g = ctx.createLinearGradient(0, -200, 0, HORIZON + 20);
+  g.addColorStop(0, '#04060d'); g.addColorStop(0.3, '#080d1c'); g.addColorStop(0.52, '#0e1830');
+  g.addColorStop(0.72, '#16284a'); g.addColorStop(0.86, '#1f4058'); g.addColorStop(0.955, '#2f6468'); g.addColorStop(1, '#3d7b74');
+  return g;
+})();
+const WEST_G = (() => { const r = ctx.createRadialGradient(150, HORIZON, 10, 150, HORIZON, 520); r.addColorStop(0, 'rgba(120,190,170,0.28)'); r.addColorStop(1, 'rgba(120,190,170,0)'); return r; })();
+const GROUND_G = (() => { const g = ctx.createLinearGradient(0, HORIZON - 12, 0, H + 40); g.addColorStop(0, '#0d151d'); g.addColorStop(0.25, '#090e15'); g.addColorStop(1, '#05070b'); return g; })();
+function drawSky(c) { c.fillStyle = SKY_G; c.fillRect(-400, -400, W + 800, HORIZON + 440); c.fillStyle = WEST_G; c.fillRect(-400, -400, W + 800, HORIZON + 440); }
+
+// the storm deck with mammatus pouches hanging from its base; drawn twice: by night and lit from below
+const DECK_X0 = -300, DECK_Y0 = -220, DECK_W = 1600, DECK_H = 520, DS = 2;
+// The anvil's underside is a ceiling seen from the field: a point at depth Z sits at screen y = HORIZON - K / Z,
+// so pouches overhead are big and round and the ones near the trailing edge are small and flattened.
+// Each pouch is a hanging bulb; by night only its far side catches the afterglow under the edge (the lower
+// rim on screen); in the flash the light comes from below and fills every belly.
+function buildDecks() {
+  const w = DECK_W / DS, h = DECK_H / DS;
+  const night = mk(w, h), lit = mk(w, h);
+  const nc = night.getContext('2d'), lc = lit.getContext('2d');
+  const ni = nc.createImageData(w, h), li = lc.createImageData(w, h);
+  const nd = ni.data, ld = li.data;
+  const F = 900, K = HORIZON - 172, CELL = 0.062, R = 0.7 * CELL;
+  const edgeBase = x => deckBase(x) + 8 * (fbm(x * 0.006, 0.5, 2, 21) - 0.5);
+  const fcache = new Map();
+  // a pouch: centre (U, V) on the ceiling, size, and whether it hangs from the deck (decided once, at its own x)
+  const feat = (ci, cj) => {
+    const key = (ci + 2000) * 4096 + cj;
+    let f = fcache.get(key);
+    if (!f) {
+      const fu = (ci + 0.12 + 0.76 * hash(ci, cj + 900)) * CELL, fv = (cj + 0.12 + 0.76 * hash(ci + 77, cj)) * CELL;
+      const xf = 450 + fu * F / fv;
+      const zEdge = K / (HORIZON - edgeBase(xf));
+      f = [fu, fv, 0.72 + 0.56 * hash(ci, cj - 300), fv <= zEdge - 0.15 * CELL, 0.85 + 0.3 * hash(ci - 5, cj + 5)];
+      fcache.set(key, f);
+    }
+    return f;
+  };
+  const Ly = 1 / Math.hypot(1, 0.45), Lz = 0.45 / Math.hypot(1, 0.45);
+  const shadeN = (bv, hb, reach, tone) => Math.pow(Math.max(0, bv * Ly + hb * Lz), 1.6) * (0.2 + 0.8 * reach * reach) * tone + 0.06 + 0.05 * hb;
+  const shadeL = (hb, reach, tone) => (0.18 + 0.82 * Math.pow(hb, 0.8)) * (0.55 + 0.45 * reach) * tone;
+  for (let py = 0; py < h; py++) {
+    const y = DECK_Y0 + (py + 0.5) * DS;
+    const Z = K / (HORIZON - y);
+    for (let px = 0; px < w; px++) {
+      const x = DECK_X0 + (px + 0.5) * DS;
+      const Zedge = K / (HORIZON - edgeBase(x));
+      const U = (x - 450) * Z / F, V = Z;
+      const ci = Math.floor(U / CELL), cj = Math.floor(V / CELL);
+      // the two nearest pouches (smallest depth) that cover this pixel: the nearer hides the farther
+      let aV = 1e9, ad = 2, au = 0, av = 0, at = 1, bV = 1e9, bd = 2, bu = 0, bvv = 0, bt = 1;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const f = feat(ci + di, cj + dj);
+        if (!f[3]) continue;
+        const du = (U - f[0]) / (R * f[2]), dv = (V - f[1]) / (R * f[2]);
+        const d = du * du + dv * dv;
+        if (d >= 1) continue;
+        if (f[1] < aV) { bV = aV; bd = ad; bu = au; bvv = av; bt = at; aV = f[1]; ad = d; au = du; av = dv; at = f[4]; }
+        else if (f[1] < bV) { bV = f[1]; bd = d; bu = du; bvv = dv; bt = f[4]; }
+      }
+      const covA = ad < 1 ? clamp((1 - Math.sqrt(ad)) / 0.06, 0, 1) : 0;
+      const covB = bd < 1 ? clamp((1 - Math.sqrt(bd)) / 0.06, 0, 1) : 0;
+      const onDeck = clamp((Zedge - V) * 900, 0, 1);
+      const a = Math.max(onDeck, covA, covB);
+      const i = (py * w + px) * 4;
+      if (a <= 0) { nd[i + 3] = ld[i + 3] = 0; continue; }
+      const tex = 0.84 + 0.32 * fbm(U * 34, V * 34, 3, 3);
+      const reach = clamp((V - 0.56) / (Zedge - 0.56), 0, 1);
+      const hA = ad < 1 ? Math.sqrt(1 - ad) : 0, hB = bd < 1 ? Math.sqrt(1 - bd) : 0;
+      // night
+      const back = 0.035;
+      const sB = covB > 0 ? lerp(back, shadeN(bvv, hB, reach, bt), covB) : back;
+      const cn = covA > 0 ? lerp(sB, shadeN(av, hA, reach, at), covA) : sB;
+      nd[i] = (10 + 120 * cn) * tex; nd[i + 1] = (14 + 170 * cn) * tex; nd[i + 2] = (28 + 178 * cn) * tex; nd[i + 3] = 255 * a;
+      // flash
+      const lB = covB > 0 ? lerp(0.12, shadeL(hB, reach, bt), covB) : 0.12;
+      const fl = covA > 0 ? lerp(lB, shadeL(hA, reach, at), covA) : lB;
+      ld[i] = (40 + 205 * fl) * tex; ld[i + 1] = (34 + 192 * fl) * tex; ld[i + 2] = (90 + 165 * fl) * tex; ld[i + 3] = 255 * a;
+    }
+  }
+  nc.putImageData(ni, 0, 0); lc.putImageData(li, 0, 0);
+  return { night, lit };
+}
+const DECKS = buildDecks();
+const deckNight = DECKS.night, deckLit = DECKS.lit;
+
+// far land with a farmhouse and a wind pump
+const farC = mk(W, H);
+(() => {
+  const c = farC.getContext('2d');
+  c.fillStyle = '#05070b';
+  // farmhouse
+  const fx = FARM.x, fy = FARM.y;
+  c.beginPath(); c.moveTo(fx - 16, fy + 1); c.lineTo(fx - 16, fy - 11); c.lineTo(fx - 4, fy - 20); c.lineTo(fx + 8, fy - 11); c.lineTo(fx + 8, fy - 7); c.lineTo(fx + 22, fy - 7); c.lineTo(fx + 22, fy + 1); c.fill();
+  // wind pump tower
+  const px = 862, py = landY(862);
+  c.strokeStyle = '#05070b'; c.lineWidth = 1.4;
+  c.beginPath(); c.moveTo(px - 6, py); c.lineTo(px, py - 38); c.lineTo(px + 6, py); c.moveTo(px - 4, py - 12); c.lineTo(px + 4, py - 12); c.moveTo(px - 2.5, py - 25); c.lineTo(px + 2.5, py - 25); c.stroke();
+})();
+
+const oakC = mk(W, H);
+(() => { const c = oakC.getContext('2d'); c.fillStyle = c.strokeStyle = '#04060a'; drawOakTo(c, 0.9); })();
+const oakRimC = mk(W, H);
+(() => {
+  const c = oakRimC.getContext('2d');
+  c.fillStyle = c.strokeStyle = '#fff'; drawOakTo(c);
+  c.globalCompositeOperation = 'destination-out'; c.translate(2.2, 1.6); drawOakTo(c);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = '#cbbcff'; c.fillRect(0, 0, W, H);
+})();
+// twig tips high in the crown, for St Elmo's fire
+const OAK_TIPS = OAK.tips.filter(([x, y]) => y < OAKY - 200).sort((a, b) => a[1] - b[1]).slice(0, 80);
+stats.oakTop = Math.round(Math.min(...OAK.tips.map(t => t[1]))); stats.oakLeft = Math.round(Math.min(...OAK.tips.map(t => t[0]))); stats.oakRight = Math.round(Math.max(...OAK.tips.map(t => t[0])));
+
+// grass
+const GRASS = [];
+(() => {
+  const rng = mulberry32(5);
+  for (let i = 0; i < 170; i++) { const x = rng() * (W + 40) - 20; GRASS.push({ x, y: H + 6, h: 46 + rng() * 80, w: 2.2 + rng() * 2.4, lean: (rng() - 0.5) * 0.5, ph: rng() * 6.28, seed: rng() < 0.35 }); }
+  for (let i = 0; i < 260; i++) { const x = rng() * (W + 200) - 100; const ly = landY(x); GRASS.push({ x, y: ly + 3 + rng() * 5, h: 5 + rng() * 17, w: 0.9 + rng() * 0.8, lean: (rng() - 0.5) * 0.6, ph: rng() * 6.28, seed: rng() < 0.2 }); }
+})();
+
+// rain: deterministic drops
+const DROPS = [];
+(() => { const rng = mulberry32(42); for (let i = 0; i < 520; i++) DROPS.push({ x: rng() * 1100 - 100, y: rng() * 1000, v: 820 + rng() * 380, len: 0.85 + rng() * 0.3, layer: rng() < 0.55 ? 0 : 1, fat: false }); })();
+
+// oak leaves blown ahead of the storm; they hang where they are while time stretches, then blow on
+const LEAVES = [];
+(() => { const rng = mulberry32(808); for (let i = 0; i < 12; i++) LEAVES.push({ t0: 0.15 + i * 0.78 + rng() * 0.45, y0: 300 + rng() * 330, vx: 150 + rng() * 95, amp: 16 + rng() * 30, w: 1.1 + rng() * 1.6, ph: rng() * 6.28, spin: (rng() < 0.5 ? -1 : 1) * (2.2 + rng() * 3.8), size: 10 + rng() * 7, sag: 5 + rng() * 9 }); })();
+function drawLeaves(c, tau, light) {
+  c.fillStyle = light > 0.05 ? `rgb(${Math.round(5 + 60 * light)},${Math.round(7 + 50 * light)},${Math.round(12 + 90 * light)})` : '#05070c';
+  for (const lf of LEAVES) {
+    const a = tau - lf.t0;
+    if (a < 0) continue;
+    const x = W + 60 - lf.vx * a;
+    if (x < -60) continue;
+    const y = lf.y0 + lf.amp * Math.sin(lf.w * a + lf.ph) + lf.sag * a;
+    const rot = lf.spin * a;
+    c.save(); c.translate(x, y); c.rotate(rot); c.scale(1, Math.max(0.18, Math.abs(Math.cos(rot * 0.7 + lf.ph))));
+    c.beginPath();
+    for (let k = 0; k <= 20; k++) { const th = k / 20 * Math.PI * 2; const r = lf.size * (0.62 + 0.2 * Math.cos(th * 5)); c.lineTo(Math.cos(th) * r * 1.3, Math.sin(th) * r * 0.62); }
+    c.closePath(); c.fill();
+    c.lineWidth = 1; c.strokeStyle = c.fillStyle; c.beginPath(); c.moveTo(lf.size * 1.2, 0); c.lineTo(lf.size * 1.9, lf.size * 0.25); c.stroke();
+    c.restore();
+  }
+}
+
+const vignC = mk(W, H);
+(() => { const c = vignC.getContext('2d'); const g = c.createRadialGradient(W / 2, H * 0.47, W * 0.3, W / 2, H * 0.5, W * 0.78); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.55)'); c.fillStyle = g; c.fillRect(0, 0, W, H); })();
+
+// glow buffers (1/3 and 1/6 scale)
+const g3 = mk(300, 300), g3c = g3.getContext('2d');
+const g6 = mk(150, 150), g6c = g6.getContext('2d');
+const g6b = mk(150, 150), g6bc = g6b.getContext('2d');
+const g3b = mk(300, 300), g3bc = g3b.getContext('2d');
+const catRimC = mk(W, H), catRimCtx = catRimC.getContext('2d');
+
+stats.buildMs = Math.round(performance.now() - T0);
+window.__stats = stats;
+
+// ---------------------------------------------------------------- performance curves
+// return-stroke light: 0 before the strike, a 0.2 s climb up the channel, then decay
+const RS_UP = 0.2;
+function strokeLight(t) {
+  const u = t - T_STRIKE;
+  if (u < 0) return 0;
+  if (u < RS_UP) return u / RS_UP;
+  return Math.exp(-(u - RS_UP) / 0.32) * 0.88 + 0.12 * Math.exp(-(u - RS_UP) / 1.6);
+}
+// field strength felt on the ground: rises from T_FIELD, peaks just before the strike, collapses at it
+function fieldLevel(t) {
+  if (t >= T_STRIKE) return Math.max(0, 1 - (t - T_STRIKE) / 0.08);
+  return 0.35 * sm(T_FIELD, T_SLOW, t) + 0.65 * sm(T_SLOW, T_STRIKE, t) ** 1.6;
+}
+
+// distant lightning inside the deck: soft double swells, never a hard flash
+const GLOWS = [[1.25, 700, 0.85], [3.75, 190, 0.8], [6.5, 470, 0.6], [32.6, 790, 0.55], [38.9, 110, 0.45]];
+const bump = (u, a, b) => u <= a || u >= b ? 0 : Math.sin(Math.PI * (u - a) / (b - a)) ** 2;
+function glowAt(u) { return bump(u, 0, 0.95) + 0.75 * bump(u, 0.6, 1.6); }
+
+// cat performance
+function catState(t) {
+  const S = Object.assign({}, REST);
+  const tau = sceneTime(t);
+  // idle: ear swivels, tail swing, a glance around, then up at the sky
+  S.earSwivel = 1;
+  S.swL = 0.3 * bump(t, 0.45, 0.95) + 0.45 * sm(6.75, 6.95, t) * (1 - sm(7.5, 7.9, t));
+  S.swR = 0.5 * sm(1.3, 1.5, t) * (1 - sm(2.5, 2.9, t));
+  S.tailSwing = 0.6 * Math.sin(tau * 1.7) * (1 - sm(T_STRIKE, T_STRIKE + 0.2, t)) + 0.3 * Math.sin(tau * 1.1 + 1);
+  S.tailCurl = 0.5 + 0.5 * Math.sin(tau * 0.9);
+  S.yaw = -0.25 * (1 - sm(1.45, 2.05, t)) + 0.45 * sm(1.45, 2.05, t) * (1 - sm(3.95, 4.6, t)) + 0.05 * sm(3.95, 4.6, t);
+  S.pitch = 1.0 * sm(4.0, 5.0, t);
+  S.pupil = 0.55 + 0.15 * sm(6, 9, t);
+  S.eyeOpen = 1;
+  // the field
+  S.lift = fieldLevel(t);
+  // the strike: startle
+  const u = t - T_STRIKE;
+  if (u > 0) {
+    S.puff = sm(0.04, 0.22, u) * (1 - 0.72 * sm(3.5, 12, u));
+    S.hop = 18 * Math.sin(Math.PI * clamp((u - 0.03) / 0.38, 0, 1));
+    S.earBack = sm(0.04, 0.2, u) * (1 - sm(4, 7, u));
+    S.earDroop = sm(4, 7, u);
+    S.pupil = lerp(0.7, 0.04, sm(0.06, 0.4, u)) + 0.42 * sm(6, 16, u);
+    S.yaw = lerp(0.05, 0.55, sm(0.35, 0.9, u)) * (1 - sm(13.4, 14.4, u));
+    S.pitch = lerp(1, 0.1, sm(0.3, 1.2, u));
+    S.wet = sm(2.0, 11, u);
+    // the shake
+    const sk = clamp((u - 12.0) / 0.9, 0, 1);
+    if (sk > 0 && sk < 1) S.shakeX = 9 * Math.sin(sk * Math.PI * 7) * Math.sin(sk * Math.PI);
+    S.grump = sm(9, 11, u);
+    // slow blink at 41
+    const b = t - 41.0;
+    S.blink = b > 0 && b < 1.1 ? Math.sin(Math.PI * b / 1.1) : 0;
+  }
+  return S;
+}
+
+// ---------------------------------------------------------------- render
+function camera(t) {
+  // a slow drift while the air charges, a push while the leader comes down, then across to the cat
+  const open = sm(0, T_SLOW, t);
+  let s = lerp(1.0, 1.03, open), fx = lerp(450, 438, open), fy = lerp(450, 455, open);
+  const push = sm(T_SLOW, T_STRIKE, t);
+  s = lerp(s, 1.09, push); fx = lerp(fx, 418, push); fy = lerp(fy, 468, push);
+  const end = sm(T_STRIKE + 2.5, T_STRIKE + 9.5, t);
+  s = lerp(s, 1.32, end); fx = lerp(fx, 360, end); fy = lerp(fy, 560, end);
+  const sx = 450, sy = lerp(450, 520, end);
+  // thunder shake
+  const u = t - T_STRIKE - 0.04;
+  let dx = 0, dy = 0;
+  if (u > 0 && u < 1.2) { const a = 6 * Math.exp(-u * 4.5); dx = a * Math.sin(u * 71); dy = a * 0.7 * Math.sin(u * 53 + 1); }
+  return { s, fx, fy, sx: sx + dx, sy: sy + dy };
+}
+
+function drawLeader(c, t, scale, glowPass) {
+  // returns nothing; draws the channel into context c (already transformed)
+  const rs = strokeLight(t);
+  const u = t - T_STRIKE;
+  const front = u > 0 ? clamp(u / RS_UP, 0, 1) * L.mainLen : -1;
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  // pass 1: leader filaments (faint), bucketed by weight
+  const buckets = [[], [], [], []];
+  const flashes = [];
+  for (const i of SEG) {
+    const b = BIRTH[i];
+    if (b > t) break;
+    const age = t - b;
+    let lum = W8[i] * (0.35 + 0.65 * Math.exp(-age / 3.2));
+    if (u > 0) {
+      // after the strike the leader's own glow drains away
+      lum *= Math.exp(-u / 0.5);
+    }
+    if (age < 0.35 && u < 0) flashes.push(i);
+    if (lum < 0.03) continue;
+    const bi = lum > 0.75 ? 3 : lum > 0.5 ? 2 : lum > 0.3 ? 1 : 0;
+    buckets[bi].push(i);
+  }
+  const ALPHA = [0.22, 0.38, 0.55, 0.75];
+  const fade = u > 0 ? Math.exp(-u / 0.5) : 1;
+  for (let bi = 0; bi < 4; bi++) {
+    if (!buckets[bi].length) continue;
+    c.strokeStyle = glowPass ? `rgba(150,120,255,${ALPHA[bi] * 0.9 * fade})` : `rgba(196,184,255,${ALPHA[bi] * fade})`;
+    c.lineWidth = (glowPass ? 2.2 : 1.1) * (0.8 + 0.25 * bi) / scale;
+    c.beginPath();
+    for (const i of buckets[bi]) { const p = L.par[i]; c.moveTo(L.X[p], L.Y[p]); c.lineTo(L.X[i], L.Y[i]); }
+    c.stroke();
+  }
+  // step flashes: the newest segments, bright for a moment
+  if (flashes.length) {
+    for (const i of flashes) {
+      const a = Math.exp(-(t - BIRTH[i]) / 0.09);
+      c.strokeStyle = `rgba(240,236,255,${(glowPass ? 0.65 : 0.9) * a})`;
+      c.lineWidth = (glowPass ? 2.2 : 1.6) / scale;
+      const p = L.par[i]; c.beginPath(); c.moveTo(L.X[p], L.Y[p]); c.lineTo(L.X[i], L.Y[i]); c.stroke();
+    }
+  }
+  // return stroke: the main channel and its branches, lit behind the climbing front
+  if (u > 0 && rs > 0.003) {
+    const side = [], mainSeg = [];
+    for (const i of SEG) {
+      if (BIRTH[i] > t) break;
+      if (L.main[i]) { if (L.main[i] === 2 || L.sAlong[i] <= front + 1) mainSeg.push(i); }
+      else if (L.attach[i] >= 0 && L.attach[i] <= front && L.kind[i] === 1) side.push(i);
+    }
+    const sideA = Math.min(1, rs * 1.4) * Math.exp(-Math.max(0, u - RS_UP) / 0.18);
+    if (side.length && sideA > 0.01) {
+      c.strokeStyle = glowPass ? `rgba(170,150,255,${0.55 * sideA})` : `rgba(230,224,255,${0.7 * sideA})`;
+      c.lineWidth = (glowPass ? 2.6 : 1.2) / scale;
+      c.beginPath();
+      for (const i of side) { if (L.depthMain[i] > 26 || W8[i] < 0.3) continue; const p = L.par[i]; c.moveTo(L.X[p], L.Y[p]); c.lineTo(L.X[i], L.Y[i]); }
+      c.stroke();
+    }
+    c.strokeStyle = glowPass ? `rgba(200,180,255,${Math.min(1, rs)})` : `rgba(255,255,255,${Math.min(1, rs * 1.2)})`;
+    c.lineWidth = (glowPass ? 6 : 2.6 + 1.6 * rs) / scale;
+    c.beginPath();
+    for (const i of mainSeg) { const p = L.par[i]; c.moveTo(L.X[p], L.Y[p]); c.lineTo(L.X[i], L.Y[i]); }
+    if (L.contact && L.jd >= 0) { c.moveTo(L.X[L.jd], L.Y[L.jd]); c.lineTo(L.contact[0], L.contact[1]); }
+    c.stroke();
+  }
+}
+
+const EARLY_DROPS = 96;
+function drawRain(c, t, tau, layer, light, glint) {
+  const n = Math.round(sm(T_STRIKE + 0.6, T_STRIKE + 4, t) * (DROPS.length - EARLY_DROPS)) + EARLY_DROPS;
+  const rate = sceneRate(t);
+  const bead = 1 - sm(0.04, 0.35, rate);    // in the slow motion each drop hangs as a bead
+  if (bead < 0.999) {
+    c.lineCap = 'round';
+    c.strokeStyle = layer ? `rgba(150,170,200,${(0.32 + 0.4 * light) * (1 - bead)})` : `rgba(120,140,170,${(0.2 + 0.3 * light) * (1 - bead)})`;
+    c.lineWidth = layer ? 1.4 : 1;
+    c.beginPath();
+    for (let i = 0; i < n; i++) {
+      const d = DROPS[i];
+      if (d.layer !== layer) continue;
+      const y = ((d.y + d.v * tau) % 1000 + 1000) % 1000 - 60;
+      const x = d.x + 0.16 * y;
+      const L0 = Math.max(1.5, d.len * d.v * rate / 30 * 0.9);
+      c.moveTo(x, y); c.lineTo(x - 0.16 * L0, y - L0);
+    }
+    c.stroke();
+  }
+  if (bead > 0.001) {
+    const rx = layer ? 2.2 : 1.4, ry = layer ? 3.2 : 2.2;
+    c.fillStyle = layer ? `rgba(120,140,180,${0.55 * bead})` : `rgba(100,118,160,${0.45 * bead})`;
+    c.beginPath();
+    const pos = [];
+    for (let i = 0; i < n; i++) {
+      const d = DROPS[i];
+      if (d.layer !== layer) continue;
+      const y = ((d.y + d.v * tau) % 1000 + 1000) % 1000 - 60;
+      const x = d.x + 0.16 * y;
+      c.moveTo(x + rx, y); c.ellipse(x, y, rx, ry, 0.16, 0, Math.PI * 2);
+      pos.push(x, y);
+    }
+    c.fill();
+    // each bead holds a point of the leader's light
+    c.fillStyle = `rgba(226,218,255,${bead * (0.45 + 0.55 * glint)})`;
+    c.beginPath();
+    for (let k = 0; k < pos.length; k += 2) { const x = pos[k] + rx * 0.35, y = pos[k + 1] - ry * 0.35; c.moveTo(x + 0.8, y); c.arc(x, y, layer ? 1.15 : 0.8, 0, Math.PI * 2); }
+    c.fill();
+  }
+}
+
+const GUST_V = 380, GUST_P = 3.6 * GUST_V;
+function gustFront(x, tau) {
+  const u = tau * GUST_V - (W + 150 - x);
+  if (u < -GUST_P / 2) return 0;
+  const m = u - Math.round(u / GUST_P) * GUST_P;
+  return Math.exp(-((m / 110) ** 2));
+}
+function drawGrass(c, t, tau, light) {
+  const gust = 0.5 + 0.5 * Math.sin(tau * 0.7) * Math.sin(tau * 0.31 + 1);
+  const front = 0.34 * (1 - sm(T_STRIKE + 0.5, T_STRIKE + 4, t));
+  const wet = sm(T_STRIKE + 1, T_STRIKE + 8, t);
+  c.fillStyle = '#030408';
+  c.beginPath();
+  for (const g of GRASS) {
+    const sway = (g.lean + 0.18 * gust * Math.sin(tau * 2.1 + g.ph + g.x * 0.01) + 0.08 * gust) * (1 - 0.4 * wet) + 0.12 * wet - front * gustFront(g.x, tau);
+    g.sw = sway;
+    const tipx = g.x + Math.sin(sway) * g.h, tipy = g.y - Math.cos(sway) * g.h;
+    const mx = g.x + Math.sin(sway * 0.5) * g.h * 0.55, my = g.y - Math.cos(sway * 0.5) * g.h * 0.55;
+    c.moveTo(g.x - g.w, g.y); c.quadraticCurveTo(mx - g.w * 0.5, my, tipx, tipy); c.quadraticCurveTo(mx + g.w * 0.5, my, g.x + g.w, g.y); c.closePath();
+    if (g.seed) { c.moveTo(tipx + 2.2, tipy); c.ellipse(tipx, tipy, 2.2, 6, sway, 0, Math.PI * 2); }
+  }
+  c.fill();
+  if (light > 0.02) {
+    c.strokeStyle = `rgba(200,190,255,${0.5 * light})`; c.lineWidth = 1;
+    c.beginPath();
+    for (const g of GRASS) {
+      if (g.y < H) continue;
+      const sway = g.sw;
+      const tipx = g.x + Math.sin(sway) * g.h, tipy = g.y - Math.cos(sway) * g.h;
+      const mx = g.x + Math.sin(sway * 0.5) * g.h * 0.55, my = g.y - Math.cos(sway * 0.5) * g.h * 0.55;
+      c.moveTo(mx - g.w * 0.5, my); c.quadraticCurveTo((mx + tipx) / 2 - 1, (my + tipy) / 2, tipx, tipy);
+    }
+    c.stroke();
+  }
+}
+
+function drawFence(c, t, field, light) {
+  c.fillStyle = '#04060a';
+  for (const [cx, top, w, bot] of POSTS) { c.beginPath(); c.moveTo(cx - w / 2, bot); c.lineTo(cx - w / 2, top + w * 0.08); c.lineTo(cx - w * 0.15, top); c.lineTo(cx + w / 2, top + w * 0.04); c.lineTo(cx + w / 2, bot); c.fill(); }
+  // three strands sagging between posts
+  c.strokeStyle = '#04060a'; c.lineWidth = 1.3;
+  const strands = [0.16, 0.42, 0.7];
+  const barbs = [];
+  for (const sfrac of strands) {
+    c.beginPath();
+    for (let p = 0; p < POSTS.length - 1; p++) {
+      const [x1, t1, w1, b1] = POSTS[p], [x2, t2, w2, b2] = POSTS[p + 1];
+      const y1 = t1 + sfrac * (Math.min(b1, H) - t1) * 0.35 + 10, y2 = t2 + sfrac * (b2 - t2) * 0.6 + 3;
+      const ax = x1 + w1 / 2, bx = x2 - w2 / 2;
+      c.moveTo(ax, y1);
+      const sag = (bx - ax) * 0.05;
+      c.quadraticCurveTo((ax + bx) / 2, (y1 + y2) / 2 + sag, bx, y2);
+      if (p < 2) for (let k = 1; k < 7; k++) { const q = k / 7; const x = lerp(ax, bx, q), y = lerp(y1, y2, q) + sag * 2 * q * (1 - q) * 2; barbs.push([x, y]); }
+    }
+    c.stroke();
+  }
+  c.lineWidth = 1;
+  c.beginPath();
+  for (const [x, y] of barbs) { c.moveTo(x - 3, y - 2.5); c.lineTo(x + 3, y + 2.5); c.moveTo(x - 3, y + 2.5); c.lineTo(x + 3, y - 2.5); }
+  c.stroke();
+  return barbs;
+}
+
+function corona(c, x, y, amt, seed, t) {
+  if (amt <= 0.01) return;
+  const fl = 0.65 + 0.35 * n1(t * 23 + seed * 3.1, seed);
+  const r = 2 + 7 * amt * fl;
+  const g = c.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(235,225,255,${0.85 * amt * fl})`);
+  g.addColorStop(0.35, `rgba(150,120,255,${0.45 * amt * fl})`);
+  g.addColorStop(1, 'rgba(90,60,255,0)');
+  c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+}
+
+function drawCat(c, t, S, light, leaderLight) {
+  const g = catGeom(S);
+  c.save();
+  c.translate(CAT.x, CAT.y);
+  // fur fringe: wisps lifting off the outline with the field, bristling when puffed, clumped when wet
+  const lift = clamp(S.lift * 0.9 + S.puff, 0, 1.6);
+  const fill = '#020306';
+  // a hard rim where the afterglow behind the cat catches its up-left edges
+  c.fillStyle = 'rgba(74,132,140,0.95)';
+  catTailPath(c, g); c.fill();
+  catSilhouettePath(c, g); c.fill();
+  c.save(); c.translate(2.6, 1.8);
+  c.fillStyle = fill;
+  catTailPath(c, g); c.fill();
+  catSilhouettePath(c, g); c.fill();
+  c.restore();
+  c.fillStyle = fill;
+  const strands = (pts, count, base, skip) => {
+    const n = pts.length;
+    c.beginPath();
+    for (let k = 0; k < count; k++) {
+      const f = k / count * n;
+      const i0 = Math.floor(f), i1 = (i0 + 1) % n, fr = f - i0;
+      const x = lerp(pts[i0][0], pts[i1][0], fr), y = lerp(pts[i0][1], pts[i1][1], fr);
+      if (skip && skip(x, y)) continue;
+      let tx = pts[i1][0] - pts[i0][0], ty = pts[i1][1] - pts[i0][1]; const d = Math.hypot(tx, ty) || 1; tx /= d; ty /= d;
+      const nx = ty, ny = -tx; // outward for clockwise polygons in screen space
+      const hsh = hash(k, count + 7), h2 = hash(k + 3, count + 1);
+      const len = base * (0.45 + 0.9 * hsh) * (0.3 + 1.3 * lift) * (1 + S.wet * (hsh > 0.72 ? 0.9 : -0.35));
+      const along = (1 - Math.min(1, lift * 0.9)) * 0.85;
+      let dx = nx * (1 - along) + tx * along, dy = ny * (1 - along) + ty * along;
+      dy += 1.1 * S.wet;
+      const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
+      const wv = 0.95 + 0.8 * S.wet;
+      const bend = (h2 - 0.5) * len * 0.55;
+      const ex = x + dx * len, ey = y + dy * len;
+      const qx = x + dx * len * 0.5 - dy * bend, qy = y + dy * len * 0.5 + dx * bend;
+      c.moveTo(x - tx * wv, y - ty * wv); c.quadraticCurveTo(qx, qy, ex, ey); c.quadraticCurveTo(qx, qy, x + tx * wv, y + ty * wv);
+    }
+    c.fill();
+  };
+  strands(g.head, 230, 7.5, null);
+  strands(g.body, 170, 8, (x, y) => y > -4);
+  // cartoon gloss: two crisp strokes along the crown and one down the flank
+  c.save();
+  c.lineCap = 'round';
+  c.strokeStyle = `rgba(58,84,104,${0.85 - 0.3 * S.wet})`;
+  c.lineWidth = 4.2;
+  c.beginPath(); c.ellipse(g.hx, g.hy + 3, g.rx * 0.8, g.ry * 0.78, 0, Math.PI * 1.16, Math.PI * 1.36); c.stroke();
+  c.lineWidth = 3.4;
+  c.beginPath(); c.ellipse(g.hx, g.hy + 3, g.rx * 0.8, g.ry * 0.78, 0, Math.PI * 1.42, Math.PI * 1.47); c.stroke();
+  c.lineWidth = 3.6;
+  const bx0 = g.body[2][0] * 0.82, by0 = g.body[2][1] * 0.8;
+  c.beginPath(); c.moveTo(bx0 + 4, by0 - 6); c.quadraticCurveTo(bx0 - 3, by0 + 18, bx0 + 1, by0 + 40); c.stroke();
+  c.restore();
+  // eyes
+  const eyeGlow = 0.85 + 0.15 * light;
+  for (const [ei, e] of g.eyes.entries()) {
+    const open = (1 - S.blink) * (1 - 0.42 * S.grump);
+    // iris
+    c.save();
+    c.beginPath(); c.ellipse(e.x, e.y, e.r, e.r * Math.max(0.06, open), 0, 0, Math.PI * 2); c.clip();
+    const ig = c.createRadialGradient(e.x - e.r * 0.2, e.y - e.r * 0.3, e.r * 0.1, e.x, e.y, e.r);
+    ig.addColorStop(0, `rgba(255,236,120,${eyeGlow})`); ig.addColorStop(0.7, `rgba(246,196,40,${eyeGlow})`); ig.addColorStop(1, `rgba(190,128,18,${eyeGlow})`);
+    c.fillStyle = ig; c.fillRect(e.x - e.r, e.y - e.r, e.r * 2, e.r * 2);
+    // pupil looks where the head points
+    const pr = e.r * (0.25 + 0.5 * S.pupil);
+    const px = e.x + 3 * S.yaw + (ei ? 1 : -1) * 0.5, py = e.y - 3.5 * S.pitch + 1;
+    c.fillStyle = '#050407'; c.beginPath(); c.arc(px, py, pr, 0, Math.PI * 2); c.fill();
+    // catchlights: the sky, and the leader when it is near
+    c.fillStyle = `rgba(255,255,255,${0.85})`; c.beginPath(); c.arc(px - pr * 0.42, py - pr * 0.45, 2.6, 0, Math.PI * 2); c.fill();
+    if (leaderLight > 0.02) { c.fillStyle = `rgba(214,200,255,${Math.min(1, leaderLight)})`; c.beginPath(); c.arc(px + pr * 0.35, py - pr * 0.5, 1.4 + 1.6 * leaderLight, 0, Math.PI * 2); c.fill(); }
+    // upper lid: flat when grumpy
+    c.fillStyle = fill;
+    if (S.grump > 0.01) { c.beginPath(); c.rect(e.x - e.r - 2, e.y - e.r - 2, e.r * 2 + 4, e.r * (0.55 * S.grump) + 2); c.fill(); }
+    c.restore();
+  }
+  // nose
+  c.fillStyle = `rgba(196,110,138,${0.55 + 0.45 * light})`;
+  c.beginPath(); c.moveTo(g.nose[0] - 4.5, g.nose[1] - 2); c.lineTo(g.nose[0] + 4.5, g.nose[1] - 2); c.lineTo(g.nose[0], g.nose[1] + 3); c.closePath(); c.fill();
+  // ear linings
+  for (const e of g.ears) {
+    const ix = lerp(e.base[0], e.tip[0], 0.18), iy = lerp(e.base[1], e.tip[1], 0.18);
+    c.fillStyle = `rgba(214,120,150,${0.55 + 0.4 * light})`;
+    c.beginPath();
+    c.moveTo(lerp(ix, e.l[0], 0.55), lerp(iy, e.l[1], 0.55));
+    c.lineTo(lerp(e.base[0], e.tip[0], 0.8), lerp(e.base[1], e.tip[1], 0.8));
+    c.lineTo(lerp(ix, e.r[0], 0.55), lerp(iy, e.r[1], 0.55)); c.closePath(); c.fill();
+  }
+  // whiskers
+  c.strokeStyle = `rgba(232,236,245,${0.7})`; c.lineWidth = 1.1; c.lineCap = 'round';
+  const wk = [];
+  for (const side of [-1, 1]) for (let k = 0; k < 3; k++) {
+    const ox = g.nose[0] + side * 10, oy = g.nose[1] + 6 + k * 3;
+    const ang = (side < 0 ? Math.PI : 0) + side * (-0.22 + k * 0.2) + side * 0.35 * S.wet + (side < 0 ? 0.2 : -0.2) * S.lift * 0.5;
+    const len = 62 + 8 * k;
+    const ex = ox + Math.cos(ang) * len, ey = oy + Math.sin(ang) * len - 6 * S.lift * (1 - S.wet);
+    c.beginPath(); c.moveTo(ox, oy); c.quadraticCurveTo(ox + Math.cos(ang) * len * 0.5, oy + Math.sin(ang) * len * 0.5 - 4, ex, ey); c.stroke();
+    wk.push([ex, ey]);
+  }
+  // the shake flings the water off
+  const shU = t - (T_STRIKE + 12.0);
+  if (shU > 0 && shU < 1.7) {
+    c.fillStyle = 'rgba(205,224,242,0.85)';
+    for (let k = 0; k < 46; k++) {
+      const v = shU - (0.08 + 0.62 * hash(k, 51));
+      if (v < 0 || v > 0.9) continue;
+      const side = hash(k, 53) < 0.5 ? -1 : 1;
+      const a0 = -0.95 + 1.35 * hash(k, 52), sp = 150 + 190 * hash(k, 54);
+      const ox = g.hx + side * g.rx * (0.75 + 0.2 * hash(k, 56)), oy = g.hy + (hash(k, 57) - 0.4) * g.ry * 1.4;
+      const x = ox + side * Math.cos(a0) * sp * v, y = oy + Math.sin(a0) * sp * v + 450 * v * v;
+      c.globalAlpha = 1 - v / 0.9;
+      c.beginPath(); c.ellipse(x, y, 1.6 + 1.2 * hash(k, 58), 2.2 + 1.2 * hash(k, 58), 0, 0, 7); c.fill();
+    }
+    c.globalAlpha = 1;
+  }
+  // soaked: drops gather on the whisker tips and the chin and fall
+  if (S.wet > 0.3) {
+    const pts = wk;
+    for (let k = 0; k < pts.length; k++) {
+      const per = 1.3 + 0.9 * hash(k, 41), ph = ((t + hash(k, 42) * per) % per) / per;
+      const [x0, y0] = pts[k];
+      const a = sm(0.3, 0.6, S.wet);
+      if (ph < 0.72) { const r = 1 + 1.8 * ph / 0.72; c.fillStyle = `rgba(200,220,240,${0.75 * a})`; c.beginPath(); c.arc(x0, y0 + r * 0.6, r, 0, 7); c.fill(); }
+      else { const u = (ph - 0.72) / 0.28; c.fillStyle = `rgba(200,220,240,${0.7 * a * (1 - u)})`; c.beginPath(); c.ellipse(x0, y0 + 2 + 140 * u * u, 2.2, 3.4, 0, 0, 7); c.fill(); }
+    }
+  }
+  c.restore();
+  return { ears: g.ears.map(e => [CAT.x + e.tip[0], CAT.y + e.tip[1]]), whiskers: wk.map(([x, y]) => [CAT.x + x, CAT.y + y]), g };
+}
+
+window.renderFrame = function (t) {
+  t = clamp(+t || 0, 0, DURATION);
+  const tau = sceneTime(t);
+  const cam = camera(t);
+  const rs = strokeLight(t);
+  const field = fieldLevel(t);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'miter'; ctx.setLineDash([]);
+  ctx.fillStyle = '#04060a'; ctx.fillRect(0, 0, W, H);
+  const applyCam = (c, par) => { const s = 1 + (cam.s - 1) * par; c.setTransform(s, 0, 0, s, cam.sx - cam.fx * s, cam.sy - cam.fy * s); };
+
+  // leader light level (for sky, eyes, rim): brightness of the newest steps
+  let leaderLight = 0;
+  if (t >= T_SLOW && t < T_STRIKE + 0.5) {
+    let k = 0; for (let i = 0; i < STEPS.length; i++) if (STEPS[i] <= t) k = i;
+    leaderLight = (0.25 + 0.75 * k / STEPS.length) * (0.55 + 0.45 * Math.exp(-(t - STEPS[k]) / 0.12));
+    if (t >= T_STRIKE) leaderLight *= Math.exp(-(t - T_STRIKE) / 0.1);
+  }
+  // the glow the leader throws on the deck and the sky grows smoothly; only the channel itself flickers step by step
+  let leaderGlow = 0;
+  if (t >= T_SLOW && t < T_STRIKE + 0.5) {
+    leaderGlow = 0.2 + 0.8 * sm(T_SLOW, T_STRIKE, t) ** 1.5;
+    if (t >= T_STRIKE) leaderGlow *= Math.exp(-(t - T_STRIKE) / 0.1);
+  }
+  const flash = rs;
+  // sky
+  applyCam(ctx, 1);
+  drawSky(ctx);
+  // sky light from the channel
+  const lx = L.X[L.jd >= 0 ? L.jd : 0], ly = (L.Y[0] + (L.jd >= 0 ? L.Y[L.jd] : 400)) / 2;
+  if (leaderGlow > 0.01 || flash > 0.01) {
+    ctx.globalCompositeOperation = 'lighter';
+    const a = 0.10 * leaderGlow + 0.9 * flash;
+    const gg = ctx.createRadialGradient(lx - 60, ly - 40, 20, lx - 60, ly, 760);
+    gg.addColorStop(0, `rgba(120,100,220,${a})`); gg.addColorStop(0.45, `rgba(70,60,170,${a * 0.55})`); gg.addColorStop(1, 'rgba(40,40,120,0)');
+    ctx.fillStyle = gg; ctx.fillRect(-200, -200, W + 400, H + 400);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  // distant intracloud glows in real time only
+  applyCam(ctx, 1);
+  const drift = -tau * 5.5;
+  ctx.drawImage(deckNight, DECK_X0 + drift, DECK_Y0, DECK_W, DECK_H);
+  const lit = Math.max(flash * 0.95, 0);
+  for (const [t0, gx, amp] of GLOWS) {
+    const a = glowAt(t - t0) * amp;
+    if (a > 0.004) deckLitGlow(ctx, gx, 150, 290, a, drift);
+  }
+  if (lit > 0.005) { ctx.globalAlpha = Math.min(1, lit); ctx.drawImage(deckLit, DECK_X0 + drift, DECK_Y0, DECK_W, DECK_H); ctx.globalAlpha = 1; }
+  if (leaderGlow > 0.01) deckLitGlow(ctx, L.X[0], L.Y[0], 260, 0.35 * leaderGlow, drift);
+  // far land, farmhouse window (it goes dark when the oak is hit)
+  ctx.fillStyle = GROUND_G;
+  ctx.beginPath(); ctx.moveTo(-400, H + 300); for (let x = -400; x <= W + 400; x += 3) ctx.lineTo(x, landY(x)); ctx.lineTo(W + 400, H + 300); ctx.fill();
+  ctx.drawImage(farC, 0, 0);
+  const win = t < T_STRIKE + 0.06 ? 1 : 0;
+  if (win) { ctx.fillStyle = '#ffb64a'; ctx.fillRect(FARM.x - 10, FARM.y - 9, 3.2, 3.2); ctx.fillStyle = 'rgba(255,182,74,0.25)'; ctx.beginPath(); ctx.arc(FARM.x - 8.4, FARM.y - 7.4, 6, 0, 7); ctx.fill(); }
+  // channel behind the oak
+  applyCam(ctx, 1);
+  drawLeader(ctx, t, cam.s, false);
+  // corona on the oak's twig tips
+  ctx.globalCompositeOperation = 'lighter';
+  const oakField = field * (t < T_STRIKE ? 1 : 0);
+  for (let i = 0; i < OAK_TIPS.length; i++) {
+    const [x, y] = OAK_TIPS[i];
+    const amt = oakField * sm(0.25 + 0.5 * hash(i, 3), 1, oakField + 0.25) * 0.8;
+    corona(ctx, x, y, amt * 0.55, i, t);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(oakC, 0, 0);
+  if (flash > 0.01) { ctx.globalAlpha = Math.min(1, flash * 1.3); ctx.drawImage(oakRimC, 0, 0); ctx.globalAlpha = 1; }
+  drawOakCurrent(ctx, t, cam.s, false);
+  const ol = oakLight(t);
+  if (ol > 0.01) {
+    ctx.globalCompositeOperation = 'lighter';
+    const gx = OAKX - 14, gy = OAKY + 2;
+    const gg = ctx.createRadialGradient(gx, gy, 0, gx, gy, 80);
+    gg.addColorStop(0, `rgba(230,220,255,${0.55 * ol})`); gg.addColorStop(0.3, `rgba(150,130,255,${0.25 * ol})`); gg.addColorStop(1, 'rgba(90,70,255,0)');
+    ctx.fillStyle = gg; ctx.fillRect(gx - 80, gy - 80, 160, 160);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  // smoke from the struck crown
+  const su = t - T_STRIKE;
+  if (su > 0.3 && L.jd >= 0) {
+    const sx0 = L.X[L.jd], sy0 = L.Y[L.jd] + 8;
+    for (let k = 0; k < 18; k++) {
+      const age = (su * 0.9 + k * 0.45) % 8;
+      if (age > su) continue;
+      const y = sy0 - age * 22, x = sx0 + Math.sin(age * 1.3 + k) * (4 + age * 3) + age * 6;
+      const a = 0.12 * sm(0, 0.6, age) * (1 - age / 8) * (1 - sm(14, 20, su));
+      const r = 8 + age * 5;
+      const sg = ctx.createRadialGradient(x, y, 0, x, y, r);
+      sg.addColorStop(0, `rgba(150,160,180,${a * 1.5})`); sg.addColorStop(0.55, `rgba(140,150,172,${a * 0.8})`); sg.addColorStop(1, 'rgba(140,150,172,0)');
+      ctx.fillStyle = sg; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+    }
+    // an ember seam where the current ran under the bark, cooling over a few seconds
+    const ea = Math.exp(-(su - 0.3) / 2.6);
+    if (ea > 0.02 && OAK_PATH) {
+      ctx.lineCap = 'round';
+      for (let k = 1; k < OAK_PATH.segs.length; k++) {
+        const sg = OAK.segs[OAK_PATH.segs[k]];
+        if (sg[4] < 3) continue;
+        const fl = 0.75 + 0.25 * n1(t * 3 + k, 90 + k);
+        ctx.strokeStyle = `rgba(255,${Math.round(120 + 40 * fl)},60,${0.85 * ea * fl})`;
+        ctx.lineWidth = 0.9 + sg[4] * 0.06;
+        ctx.beginPath(); ctx.moveTo(sg[2] + 0.5, sg[3]); ctx.lineTo(sg[0] + 0.5, sg[1]); ctx.stroke();
+      }
+    }
+  }
+  // far rain
+  drawRain(ctx, t, tau, 0, flash, leaderGlow);
+  // fence
+  const barbs = drawFence(ctx, t, field, flash);
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < barbs.length; i += 2) corona(ctx, barbs[i][0], barbs[i][1], field * 0.45 * sm(0.3, 0.9, field + hash(i, 9) * 0.4), i + 200, t);
+  ctx.globalCompositeOperation = 'source-over';
+  drawLeaves(ctx, tau, flash);
+  // the cat
+  const S = catState(t);
+  const catInfo = drawCat(ctx, t, S, flash, leaderLight);
+  // St Elmo's fire on ears, whiskers; a brush discharge from the ears toward the nearest leader tip
+  if (t < T_STRIKE + 0.12) {
+    ctx.globalCompositeOperation = 'lighter';
+    const cf = field * (t < T_STRIKE ? 1 : Math.max(0, 1 - (t - T_STRIKE) / 0.12));
+    for (const [k, [x, y]] of catInfo.ears.entries()) corona(ctx, x, y, cf * 1.1, k + 50, t);
+    for (const [k, [x, y]] of catInfo.whiskers.entries()) corona(ctx, x, y, cf * 0.55, k + 60, t);
+    // brush: thin flickering filaments rising from the ear tips, longer as the field grows
+    if (cf > 0.45) {
+      const len = 46 * (cf - 0.45) / 0.55;
+      ctx.lineCap = 'round';
+      for (const [k, [x, y]] of catInfo.ears.entries()) {
+        for (let f = 0; f < 4; f++) {
+          const fl = n1(t * 31 + f * 7 + k * 13, 77 + f);
+          ctx.strokeStyle = `rgba(200,180,255,${0.55 * fl})`; ctx.lineWidth = 1.1;
+          ctx.beginPath(); ctx.moveTo(x, y);
+          let px = x, py = y;
+          const dir = -Math.PI / 2 + 0.35 + (f - 1.5) * 0.28 + 0.4 * (n1(t * 9 + f, 5 + k) - 0.5);
+          for (let s = 1; s <= 5; s++) { px += Math.cos(dir + (hash(s + f * 9, k + Math.floor(t * 24)) - 0.5) * 0.9) * len * fl / 5; py += Math.sin(dir + (hash(s + f * 9, k + 3 + Math.floor(t * 24)) - 0.5) * 0.9) * len * fl / 5; ctx.lineTo(px, py); }
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  // cat rim light in the flash
+  if (flash > 0.02) {
+    catRimCtx.setTransform(1, 0, 0, 1, 0, 0); catRimCtx.clearRect(0, 0, W, H);
+    catRimCtx.save(); catRimCtx.translate(CAT.x, CAT.y); catRimCtx.fillStyle = '#fff';
+    catSilhouettePath(catRimCtx, catInfo.g); catRimCtx.fill(); catTailPath(catRimCtx, catInfo.g); catRimCtx.fill();
+    catRimCtx.globalCompositeOperation = 'destination-out'; catRimCtx.translate(-2.4, 2.0);
+    catSilhouettePath(catRimCtx, catInfo.g); catRimCtx.fill(); catTailPath(catRimCtx, catInfo.g); catRimCtx.fill();
+    catRimCtx.restore();
+    catRimCtx.globalCompositeOperation = 'source-in'; catRimCtx.fillStyle = '#d6c8ff'; catRimCtx.fillRect(0, 0, W, H);
+    catRimCtx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = Math.min(1, flash * 1.4); ctx.drawImage(catRimC, 0, 0); ctx.globalAlpha = 1;
+  }
+  // foreground grass and near rain
+  drawGrass(ctx, t, tau, flash);
+  drawRain(ctx, t, tau, 1, flash, leaderGlow);
+  // bloom: the channel again into small buffers, blurred, added on top of everything
+  g3c.setTransform(1, 0, 0, 1, 0, 0); g3c.clearRect(0, 0, 300, 300);
+  const s3 = cam.s / 3;
+  g3c.setTransform(s3, 0, 0, s3, (cam.sx - cam.fx * cam.s) / 3, (cam.sy - cam.fy * cam.s) / 3);
+  drawLeader(g3c, t, cam.s / 3, true);
+  drawOakCurrent(g3c, t, cam.s / 3, true);
+  // corona glows feed the bloom too
+  g6c.setTransform(1, 0, 0, 1, 0, 0); g6c.clearRect(0, 0, 150, 150);
+  g6c.filter = 'blur(2px)'; g6c.drawImage(g3, 0, 0, 150, 150); g6c.filter = 'none';
+  g3bc.setTransform(1, 0, 0, 1, 0, 0); g3bc.clearRect(0, 0, 300, 300);
+  g3bc.filter = 'blur(1.5px)'; g3bc.drawImage(g3, 0, 0); g3bc.filter = 'none';
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.9; ctx.drawImage(g3b, 0, 0, W, H);
+  ctx.globalAlpha = 1; ctx.drawImage(g6, 0, 0, W, H);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  // flash veil over the land so the field reads for an instant
+  if (flash > 0.01) { ctx.fillStyle = `rgba(150,140,220,${0.10 * flash})`; ctx.fillRect(0, HORIZON - 20, W, H); }
+  ctx.drawImage(vignC, 0, 0);
+  return canvas.toDataURL('image/png');
+};
+
+function deckLitGlow(c, gx, gy, r, a, drift) {
+  if (a <= 0.003) return;
+  // light inside the deck: draw the lit deck through a radial mask
+  const m = deckMaskC, mc = deckMaskCtx;
+  mc.setTransform(1, 0, 0, 1, 0, 0); mc.globalCompositeOperation = 'source-over'; mc.clearRect(0, 0, W, 320);
+  mc.drawImage(deckLit, DECK_X0 + drift, DECK_Y0, DECK_W, DECK_H);
+  mc.globalCompositeOperation = 'destination-in';
+  const g = mc.createRadialGradient(gx, gy, 0, gx, gy, r);
+  g.addColorStop(0, `rgba(0,0,0,${Math.min(1, a)})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+  mc.fillStyle = g; mc.fillRect(0, 0, W, 320);
+  c.drawImage(m, 0, 0);
+}
+const deckMaskC = mk(W, 320), deckMaskCtx = deckMaskC.getContext('2d');
+
+window.ready = true;
+})();
+
+
+    // Wrap initAudio to expose variables to window after creation
+    if (typeof initAudio === 'function') {
+      const _originalInitAudio = initAudio;
+      initAudio = async function() {
+        await _originalInitAudio();
+        // Expose parts/loops to window (various naming conventions)
+        // Standard *Part naming
+        if (typeof bassPart !== 'undefined') window.bassPart = bassPart;
+        if (typeof leadPart !== 'undefined') window.leadPart = leadPart;
+        if (typeof drumPart !== 'undefined') window.drumPart = drumPart;
+        if (typeof arpPart !== 'undefined') window.arpPart = arpPart;
+        if (typeof padPart !== 'undefined') window.padPart = padPart;
+        if (typeof kickPart !== 'undefined') window.kickPart = kickPart;
+        if (typeof snarePart !== 'undefined') window.snarePart = snarePart;
+        if (typeof hihatPart !== 'undefined') window.hihatPart = hihatPart;
+        if (typeof chordPart !== 'undefined') window.chordPart = chordPart;
+        if (typeof melodyPart !== 'undefined') window.melodyPart = melodyPart;
+        if (typeof synthPart !== 'undefined') window.synthPart = synthPart;
+        // Standard *Loop naming
+        if (typeof bassLoop !== 'undefined') window.bassLoop = bassLoop;
+        if (typeof drumLoop !== 'undefined') window.drumLoop = drumLoop;
+        if (typeof arpLoop !== 'undefined') window.arpLoop = arpLoop;
+        if (typeof padLoop !== 'undefined') window.padLoop = padLoop;
+        if (typeof mainLoop !== 'undefined') window.mainLoop = mainLoop;
+        // loop* naming convention (e.g., loopKick, loopBass)
+        if (typeof loopKick !== 'undefined') window.loopKick = loopKick;
+        if (typeof loopSnare !== 'undefined') window.loopSnare = loopSnare;
+        if (typeof loopBass !== 'undefined') window.loopBass = loopBass;
+        if (typeof loopPad !== 'undefined') window.loopPad = loopPad;
+        if (typeof loopArp !== 'undefined') window.loopArp = loopArp;
+        if (typeof loopArpLow !== 'undefined') window.loopArpLow = loopArpLow;
+        if (typeof loopArpHigh !== 'undefined') window.loopArpHigh = loopArpHigh;
+        if (typeof loopHihat !== 'undefined') window.loopHihat = loopHihat;
+        if (typeof loopChord !== 'undefined') window.loopChord = loopChord;
+        if (typeof loopMelody !== 'undefined') window.loopMelody = loopMelody;
+        // Expose synths
+        if (typeof bassSynth !== 'undefined') window.bassSynth = bassSynth;
+        if (typeof leadSynth !== 'undefined') window.leadSynth = leadSynth;
+        if (typeof padSynth !== 'undefined') window.padSynth = padSynth;
+        if (typeof arpSynth !== 'undefined') window.arpSynth = arpSynth;
+        if (typeof arpLowSynth !== 'undefined') window.arpLowSynth = arpLowSynth;
+        if (typeof arpHighSynth !== 'undefined') window.arpHighSynth = arpHighSynth;
+        if (typeof kickSynth !== 'undefined') window.kickSynth = kickSynth;
+        if (typeof snareSynth !== 'undefined') window.snareSynth = snareSynth;
+        if (typeof drumSynth !== 'undefined') window.drumSynth = drumSynth;
+        if (typeof hihatSynth !== 'undefined') window.hihatSynth = hihatSynth;
+        // Volume controls and master effects (critical for audio capture)
+        if (typeof vols !== 'undefined') window.vols = vols;
+        if (typeof masterFilter !== 'undefined') window.masterFilter = masterFilter;
+        if (typeof masterReverb !== 'undefined') window.masterReverb = masterReverb;
+        if (typeof masterComp !== 'undefined') window.masterComp = masterComp;
+        if (typeof masterDelay !== 'undefined') window.masterDelay = masterDelay;
+      };
+    }
+  
+</script>
+
+    <script id="html-import-audio-capture">
+      // Store duration for offline render
+      window.audioDuration = 45;
+
+      // Create initToneJsEngine wrapper for offline audio capture
+      // This initializes audio and starts all parts for offline rendering
+      // Accepts optional offlineTransport for Tone.Offline compatibility
+      window.initToneJsEngine = async function(offlineTransport) {
+        // Initialize audio — creates instruments, parts, and schedules song structure
+        // Inside Tone.Offline, Tone.Transport resolves to the offline transport,
+        // so setupSongStructure() events are correctly placed on the offline transport
+        if (typeof initAudio === 'function') {
+          await initAudio();
+        }
+
+        // Stop all parts that may have been started in initAudio
+        const partVars = ['bassPart', 'leadPart', 'drumPart', 'arpPart', 'padPart', 'kickPart', 'snarePart', 'hihatPart', 'chordPart', 'melodyPart', 'synthPart'];
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+
+        // Now start all parts at a consistent offset
+        const startOffset = 0.05; // 50ms offset for safety
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+
+        // Also start any loops (both *Loop and loop* naming conventions)
+        const loopVars = [
+          'bassLoop', 'drumLoop', 'arpLoop', 'padLoop', 'mainLoop',
+          'loopKick', 'loopSnare', 'loopBass', 'loopPad', 'loopArp',
+          'loopArpLow', 'loopArpHigh', 'loopHihat', 'loopChord', 'loopMelody'
+        ];
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+      };
+    </script>
+    <script id="auto-start-script">
+      window.addEventListener('load', async () => {
+        await new Promise(r => setTimeout(r, 500));
+        const startBtn = document.getElementById('startBtn') ||
+                        document.querySelector('.btn-start') ||
+                        document.querySelector('.btn-engage') ||
+                        document.querySelector('.cyber-btn') ||
+                        document.querySelector('button[onclick]') ||
+                        document.querySelector('button');
+        if (startBtn) {
+          console.log('🎵 Auto-starting audio...');
+          startBtn.click();
+          document.body.classList.add('auto-started');
+
+          // Wait for audio to actually start before signaling ready
+          // The click handler is async, so we need to wait for isPlaying to become true
+          await new Promise(resolve => {
+            const checkPlaying = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                resolve();
+              } else {
+                setTimeout(checkPlaying, 50);
+              }
+            };
+            // Start checking, but also set a max timeout of 3 seconds
+            const timeout = setTimeout(() => resolve(), 3000);
+            const check = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                clearTimeout(timeout);
+                resolve();
+              } else {
+                setTimeout(check, 50);
+              }
+            };
+            check();
+          });
+        }
+        
+      });
+      // DURATION: 45
+    </script>
+  
+
+        <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+        <div id="audio-controls"><button id="audio-toggle">▶ Play</button></div>
+<script id="clawed-strudel-bootstrap" type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 80\\n// DURATION: 45\\n// D minor. One cycle is one 3 s bar, the picture's grid: bars 1-3 the calm and the air charging,\\n// bars 4-8 the stepped leader (quarters, then eighths, then sixteenths, one tick per step),\\n// bar 9 the strike, bars 10-15 the rain and a soaked cat.\\n\\n// pad: a dark Dm9 that opens as the leader comes down and climbs to a suspended A, then gone; it returns under the rain\\n$: arrange(\\n  [3, note(\\\"[d3,a3,e4,f4]\\\").s('sawtooth').attack(1.8).release(2.4).lpf(\\\"\u003c480 560 760>\\\").hpf(90).room(0.5).gain(0.15)],\\n  [5, note(\\\"\u003c[d3,a3,e4,f4] [bb2,f3,a3,d4] [g2,d3,bb3,f4] [e3,g3,bb3,d4] [[a2,d3,e3,a3]@15 ~]>\\\").s('sawtooth').attack(0.35).release(1.2).lpf(\\\"\u003c900 1300 1800 2500 3400>\\\").hpf(90).room(0.45).gain(\\\"\u003c0.17 0.2 0.23 0.26 0.29>\\\")],\\n  [2, silence],\\n  [5, note(\\\"\u003c[bb2,f3,d4,c5] [g2,d3,bb3,f4] [a2,e3,c4,e4] [d3,a3,f4,e4] [[d3,a3,f4,d5] ~]>\\\").s('triangle').attack(0.7).release(0.8).lpf(1600).room(0.4).gain(0.2)]\\n)\\n\\n// ticks: the leader's steps, one per step, climbing; each a pitched tick with a dry spark on top\\n$: arrange(\\n  [3, silence],\\n  [5, stack(\\n    note(\\\"\u003c[a4 a4 a4 a4] [a4 c5]*4 [bb4 d5]*4 [c5 e5 d5 e5]*4 [[d5 f5 e5 g5] [e5 g5 f5 a5] [f5 a5 g5 bb5] [g5 bb5 a5 c6]]>\\\").s('triangle').attack(0.002).decay(0.11).sustain(0).release(0.05).room(0.25).gain(\\\"\u003c0.6 0.58 0.52 0.44 0.4>\\\"),\\n    s(\\\"\u003c[white white white white] white*8 white*8 white*16 white*16>\\\").attack(0.001).decay(0.018).sustain(0).hpf(2500).gain(\\\"\u003c0.22 0.2 0.18 0.16 0.15>\\\")\\n  )],\\n  [7, silence]\\n)\\n\\n// storm: wind and two far rumbles, the static rising under the leader, then the crack, the thunder and the rain\\n$: arrange(\\n  [3, stack(\\n    s(\\\"pink*6\\\").slow(3).attack(0.8).release(1.1).lpf(perlin.range(380, 950)).hpf(140).gain(0.6),\\n    s(\\\"~ ~ ~ ~ ~ pink ~ ~ ~ ~ pink ~ ~ ~ ~ ~ ~ ~\\\").slow(3).attack(0.35).decay(2.4).sustain(0).release(0.8).lpf(420).gain(0.9),\\n    s(\\\"~ ~ white\\\").slow(3).attack(2.2).release(0.6).hpf(5200).gain(0.05)\\n  )],\\n  [5, s(\\\"\u003cwhite white white white [white@15 ~]>\\\").attack(0.2).release(0.15).hpf(5000).gain(\\\"\u003c0.06 0.08 0.1 0.13 0.16>\\\")],\\n  [7, stack(\\n    s(\\\"[[white*8] ~ ~ ~ ~ ~ ~ ~] ~ ~ ~ ~ ~ ~\\\").slow(7).attack(0.001).decay(0.045).sustain(0).release(0.02).hpf(1000).lpf(6000).gain(0.6),\\n    s(\\\"white ~ ~ ~ ~ ~ ~\\\").slow(7).attack(0.008).decay(0.9).sustain(0).release(0.1).hpf(500).lpf(5000).gain(0.85),\\n    s(\\\"pink@2 ~@5\\\").slow(7).attack(0.12).decay(6).sustain(0).release(0.5).lpf(1600).gain(1.3),\\n    s(\\\"~@5 pink@20 ~@45\\\").slow(7).attack(0.25).decay(4.5).sustain(0).release(0.6).lpf(750).gain(0.95),\\n    s(\\\"~@2 pink@61 ~@7\\\").slow(7).attack(3).release(1).hpf(1800).lpf(9000).gain(1.1),\\n    s(\\\"~ ~ ~ ~ ~ ~ ~ ~ ~ ~ pink ~ ~ ~ ~ ~ pink ~ ~ ~ ~\\\").slow(7).attack(0.4).decay(2.2).sustain(0).release(0.8).lpf(380).gain(0.7)\\n  )]\\n)\\n\\n// low: a slow heartbeat while it is calm, nothing in the held breath, the boom at the strike, a bass under the rain\\n$: arrange(\\n  [3, note(\\\"[d2 d2] ~ ~ ~\\\").s('triangle').attack(0.005).decay(0.28).sustain(0).lpf(420).gain(0.5)],\\n  [5, silence],\\n  [7, stack(\\n    note(\\\"d1@2 ~@5\\\").slow(7).s('sine').attack(0.01).decay(3.2).sustain(0).release(0.4).gain(0.2),\\n    note(\\\"d2@2 ~@5\\\").slow(7).s('sawtooth').attack(0.03).decay(1.8).sustain(0).release(0.4).lpf(1400).gain(0.45),\\n    note(\\\"~ ~ bb1 g1 a1 d2 [d2 ~]\\\").slow(7).s('triangle').attack(0.08).decay(2).sustain(0.3).release(0.6).lpf(380).gain(0.35)\\n  )]\\n)\\n\\n// melody: the soaked cat, a few plucks; the shake is a quick trill, the slow blink a single high note\\n$: arrange(\\n  [10, silence],\\n  [5, note(\\\"\u003c[a4 ~ ~ ~ f4 ~ e4 ~] [d4 ~ ~ ~ ~ ~ ~ ~] [[a5 f5 a5 f5 a5 f5] ~ ~ ~] [~ ~ ~ ~ ~ ~ ~ ~ d6 ~ ~ ~] [a5 ~ ~ ~ ~ ~ ~ ~]>\\\").s('triangle').attack(0.003).decay(0.35).sustain(0).release(0.3).room(0.4).gain(\\\"\u003c0.55 0.55 0.3 0.5 0.45>\\\")]\\n)\\n\",\"bpm\":80,\"durationSec\":45,\"renderDurationSec\":45,\"cps\":0.3333333333333333,\"cycles\":15,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+<script id="live-loop">
+(() => {
+  const start = performance.now()
+  const tick = async () => {
+    const seconds = window.__strudelVizTime?.() ?? (performance.now() - start) / 1000
+    await window.renderFrame(seconds % (window.audioDuration || 60))
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+})()
+</script>
+</body>
+</html>

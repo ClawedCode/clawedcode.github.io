@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  
+  <style>
+    
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+  </style>
+    <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+</head>
+<body>
+    <div id="audio-controls">
+      <button id="audio-toggle" disabled title="Loading Strudel…">⏳ Loading…</button>
+    </div>
+  <script>
+window._errors = [];
+window.addEventListener('error', (e) => {
+  window._errors.push(e.message + ' at ' + e.filename + ':' + e.lineno);
+  console.error(e.message, e.filename, e.lineno);
+});
+
+// DURATION: 60
+const canvas = document.createElement('canvas');
+canvas.width = 900;
+canvas.height = 900;
+document.body.appendChild(canvas);
+const ctx = canvas.getContext('2d');
+(() => {
+  // FIRE IT ANYWAY. Around AD 100 a tiler in Gloucester laid his wet clay tiles out to dry and a cat
+  // walked across them. One paw sank in. He fired the tile anyway; it roofed a building, the roof fell,
+  // the tile lay in the ground for nineteen centuries and came up in 1969 with the print still in it.
+  // Seen straight down. Clock: 88 BPM, one 2.727 s bar per score cycle, 22 bars. b = bar position.
+  //   b 0-1.6    the museum: the fired tile, the print, the label (poster frame)
+  //   b 1.6-3.0  push into the heel pad until the clay fills the frame; the light warms, the clay goes wet
+  //   b 3.0-4.4  pull back: the drying yard, nine wet tiles, before the cat
+  //   b 4.4-10.6 the cat walks the sand strip between the tiles; at b 7.0 its right forepaw sinks into the
+  //              centre tile; it shakes the paw for a bar and walks on
+  //   b 10.6-12  push in; the tiler's shadow pauses over the print; the clay has dried pale
+  //   b 12-16    the kiln: the mouth closes, heat rises to the peak at b 14, the tile cools out fired
+  //   b 16-19.8  buried under soil; three trowel strokes (b 18.0, 18.5, 19.0) and a brush uncover it
+  //   b 19.8-22  the museum light comes up and the label is set down: the museum again, so the loop closes
+  const W = 900, H = 900, DURATION = 60, BPM = 88, BEAT = 60 / BPM, BAR = 4 * BEAT, BARS = 22;
+  const TAU = Math.PI * 2;
+  const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+  const sstep = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); };
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const lerpLog = (a, b, u) => Math.exp(lerp(Math.log(a), Math.log(b), u));
+  const win = (x, a, b, c, d) => sstep(a, b, x) * (1 - sstep(c, d, x));
+  const mix3 = (c0, c1, u) => [lerp(c0[0], c1[0], u), lerp(c0[1], c1[1], u), lerp(c0[2], c1[2], u)];
+  const rgb = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+  let seed = 0x7e9a11c;
+  const rnd = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+
+  // ------------------------------------------------------------------ palette
+  const WET = [92, 58, 43], DRY = [180, 138, 116], FIRED = [181, 84, 47];
+  const SAND = [201, 168, 106], STRAW = [222, 196, 128], SOIL = [59, 42, 30], MUSEUM = [42, 45, 51];
+
+  // ------------------------------------------------------------------ layout (world px at zoom 1)
+  // Nine tegulae in a 3x3 bed; the hero tile is the centre one, world origin at its centre.
+  const TW = 236, TH = 272, GAP = 44, FL = 26;
+  const PITCH_X = TW + GAP, PITCH_Y = TH + GAP;
+  const TILES = [];
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) TILES.push({ x: i * PITCH_X, y: j * PITCH_Y, hero: i === 0 && j === 0, jit: rnd() * 2 - 1 });
+  // The cat walks the sand strip between the left and centre columns, heading up the frame.
+  const LANE_X = -PITCH_X / 2;
+  const TOES = [[-24, -30], [-8, -44], [10, -44], [26, -30]];
+
+  // ------------------------------------------------------------------ noise fields (setup only)
+  const noiseGrid = (n) => { const g = new Float32Array((n + 1) * (n + 1)); for (let i = 0; i < g.length; i++) g[i] = rnd(); return g; };
+  const sampleGrid = (g, n, x, y) => {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const i = (yi % n) * (n + 1) + (xi % n);
+    const a = g[i], b = g[i + 1], c = g[i + n + 1], d = g[i + n + 2];
+    return lerp(lerp(a, b, sx), lerp(c, d, sx), sy);
+  };
+  const fbm = (res, octaves, base) => {
+    const grids = []; for (let o = 0; o < octaves; o++) grids.push({ g: noiseGrid(base << o), n: base << o });
+    const out = new Float32Array(res * res);
+    for (let y = 0; y < res; y++) for (let x = 0; x < res; x++) {
+      let v = 0, amp = 0.5, tot = 0;
+      for (let o = 0; o < octaves; o++) { const { g, n } = grids[o]; v += amp * sampleGrid(g, n, (x / res) * n, (y / res) * n); tot += amp; amp *= 0.55; }
+      out[y * res + x] = v / tot;
+    }
+    return out;
+  };
+  const CLAY_RES = 512;
+  const clayField = fbm(CLAY_RES, 5, 6);
+  const grainField = fbm(CLAY_RES, 2, 64);
+  const claySheet = (base, contrast, grit) => {
+    const c = mk(CLAY_RES, CLAY_RES), x = c.getContext('2d');
+    const img = x.createImageData(CLAY_RES, CLAY_RES), d = img.data;
+    for (let i = 0; i < CLAY_RES * CLAY_RES; i++) {
+      const m = (clayField[i] - 0.5) * contrast + (grainField[i] - 0.5) * grit;
+      d[i * 4] = clamp(base[0] * (1 + m), 0, 255);
+      d[i * 4 + 1] = clamp(base[1] * (1 + m * 1.05), 0, 255);
+      d[i * 4 + 2] = clamp(base[2] * (1 + m * 1.15), 0, 255);
+      d[i * 4 + 3] = 255;
+    }
+    x.putImageData(img, 0, 0);
+    return c;
+  };
+  const SHEET = { wet: claySheet(WET, 0.34, 0.10), dry: claySheet(DRY, 0.22, 0.14), fired: claySheet(FIRED, 0.30, 0.18) };
+  const PAT = {}, FINE = {};
+  for (const k of Object.keys(SHEET)) {
+    PAT[k] = ctx.createPattern(SHEET[k], 'repeat');
+    FINE[k] = ctx.createPattern(SHEET[k], 'repeat');
+    FINE[k].setTransform(new DOMMatrix().scale(1 / 7));           // the clay's tooth, for the close-ups
+    FINE[k + '2'] = ctx.createPattern(SHEET[k], 'repeat');
+    FINE[k + '2'].setTransform(new DOMMatrix().scale(1 / 23));    // finer still, for the macro
+  }
+
+  // Yard ground: sand with straw, 1500 px square centred on the bed.
+  const GW = 1500;
+  const ground = mk(GW, GW);
+  {
+    const g = ground.getContext('2d');
+    const sand = claySheet(SAND, 0.16, 0.12);
+    g.fillStyle = g.createPattern(sand, 'repeat'); g.fillRect(0, 0, GW, GW);
+    g.lineCap = 'round';
+    for (let i = 0; i < 1400; i++) {
+      const x = rnd() * GW, y = rnd() * GW, a = rnd() * TAU, l = 14 + rnd() * 40, w = 1.2 + rnd() * 2.2;
+      g.strokeStyle = rgb(mix3(STRAW, [160, 125, 70], rnd()), 0.55 + rnd() * 0.4); g.lineWidth = w;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+    }
+    for (let i = 0; i < 40; i++) {
+      const x = rnd() * GW, y = rnd() * GW, r = 60 + rnd() * 160;
+      const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(90,65,35,0.18)'); gr.addColorStop(1, 'rgba(90,65,35,0)');
+      g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r);
+    }
+  }
+  // Soil: an opaque bed of grains that arrives in order, plus loose grains on top.
+  const GRAINS = [];
+  for (let i = 0; i < 7000; i++) {
+    const r = 3 + rnd() * rnd() * 12;
+    GRAINS.push({ x: (rnd() - 0.5) * (TW + 220), y: (rnd() - 0.5) * (TH + 220), r, c: mix3(SOIL, [112, 84, 54], rnd() * rnd()), o: rnd() });
+  }
+  GRAINS.sort((p, q) => p.o - q.o);
+  const SPARKS = [];
+  for (let i = 0; i < 90; i++) SPARKS.push({ x0: rnd(), y0: rnd(), ph: rnd(), sp: 0.5 + rnd() * 1.2, w: rnd() * TAU, r: 1.5 + rnd() * 2.2 });
+
+  // ------------------------------------------------------------------ the walk (pure projection)
+  // Heading straight up the lane. Footfalls land on eighth notes: each paw strikes once per stride
+  // (two beats); the four paws are a quarter stride apart. The body bows toward the centre tile for one
+  // stride so that one strike, the right forepaw's at K_SINK, lands inside it. Then it pauses a bar,
+  // shakes the paw, and walks on.
+  const UX = 0, UY = -1;                                            // heading
+  const STRIDE = 100;
+  const B_IN = 4.5, B_SINK = 7.0, PAUSE = 1.0, B_OUT = 11.2;   // K_SINK must be an integer: the forepaw strikes on whole strides
+  const K_SINK = (B_SINK - B_IN) * 2;                               // strides from entry to the sink
+  const Y_ENTRY = 540;
+  const BOW = 30, REACH = 38;                                       // the body leans a little; the forepaw reaches the rest
+  const PAW_OFF = { rf: [34, 14], lf: [34, -14], rh: [-34, 13], lh: [-34, -13] };   // (along, across)
+  const PAW_PHASE = { rf: 0, lh: 0.25, lf: 0.5, rh: 0.75 };
+  const strideCount = (b) => {
+    if (b <= B_SINK) return (b - B_IN) * 2;
+    if (b <= B_SINK + PAUSE) return K_SINK;
+    return (b - PAUSE - B_IN) * 2;
+  };
+  const bow = (k) => BOW * (1 - sstep(0, 0.5, Math.abs(k - K_SINK)));
+  const bodyPos = (k) => [LANE_X + bow(k), Y_ENTRY - k * STRIDE];
+  const toWorld = (bx, by, along, across) => [bx + along * UX - across * UY, by + along * UY + across * UX];
+  const pawStrikeWorld = (name, n) => {
+    const k = n + PAW_PHASE[name];
+    const [bx, by] = bodyPos(k);
+    const o = PAW_OFF[name];
+    const reach = name === 'rf' && n === K_SINK ? REACH : 0;       // the testing paw, set down on the tile
+    return toWorld(bx, by, o[0] + (reach ? 6 : 0), o[1] + reach);
+  };
+  const DUTY = 0.62;
+  const pawAt = (name, k) => {
+    const local = k - PAW_PHASE[name];
+    const n = Math.floor(local), f = local - n;
+    const a = pawStrikeWorld(name, n), c = pawStrikeWorld(name, n + 1);
+    if (f < DUTY) return { x: a[0], y: a[1], lift: 0 };
+    const u = (f - DUTY) / (1 - DUTY), e = u * u * (3 - 2 * u);
+    return { x: lerp(a[0], c[0], e), y: lerp(a[1], c[1], e), lift: Math.sin(u * Math.PI) };
+  };
+  const sink = pawStrikeWorld('rf', K_SINK);
+  const PRINT = { x: sink[0], y: sink[1], rot: 0.18, s: 1.0 };
+  // every other strike that falls on a tile's open field leaves a shallow print
+  const inField = (p) => TILES.some(t => Math.abs(p[0] - t.x) < TW / 2 - FL && Math.abs(p[1] - t.y) < TH / 2 - 4);
+  const PRINTS = [{ x: PRINT.x, y: PRINT.y, rot: PRINT.rot, depth: 1, b: B_SINK, name: 'rf' }];
+  for (const name of Object.keys(PAW_OFF)) {
+    for (let n = -1; n < 14; n++) {
+      if (name === 'rf' && n === K_SINK) continue;
+      const p = pawStrikeWorld(name, n);
+      if (!inField(p)) continue;
+      const k = n + PAW_PHASE[name];
+      PRINTS.push({ x: p[0], y: p[1], rot: name[0] === 'l' ? -0.1 : 0.1, depth: 0.22, b: k <= K_SINK ? B_IN + k / 2 : B_IN + PAUSE + k / 2, name });
+    }
+  }
+
+  // ------------------------------------------------------------------ drawing helpers
+  const roundRect = (x, y, w, h, r) => {
+    ctx.beginPath(); ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h); ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r); ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+  };
+  const pawPath = (s) => {
+    ctx.beginPath();
+    ctx.moveTo(-26 * s, 2 * s);
+    ctx.bezierCurveTo(-30 * s, -16 * s, -14 * s, -22 * s, 0, -20 * s);
+    ctx.bezierCurveTo(14 * s, -22 * s, 30 * s, -16 * s, 26 * s, 2 * s);
+    ctx.bezierCurveTo(24 * s, 18 * s, 12 * s, 26 * s, 0, 25 * s);
+    ctx.bezierCurveTo(-12 * s, 26 * s, -24 * s, 18 * s, -26 * s, 2 * s);
+    ctx.closePath();
+    for (const [tx, ty] of TOES) { ctx.moveTo((tx + 9) * s, ty * s); ctx.ellipse(tx * s, ty * s, 9 * s, 11.5 * s, 0, 0, TAU); }
+  };
+  // An indentation: the pad floor a little darker, shadow on the wall nearest the light, a lit rim opposite.
+  const drawPrint = (p, depth, floorDark, lightAngle, zoom) => {
+    if (depth <= 0.001) return;
+    ctx.save();
+    ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+    const s = (p.s || 1) * 1.05;
+    pawPath(s); ctx.fillStyle = `rgba(20,10,6,${0.22 * depth * floorDark})`; ctx.fill();
+    const lx = Math.cos(lightAngle), ly = Math.sin(lightAngle);
+    ctx.save(); pawPath(s); ctx.clip();
+    ctx.translate(lx * 4.5 * depth, ly * 4.5 * depth); pawPath(s);
+    ctx.lineWidth = 7 * depth; ctx.strokeStyle = `rgba(255,236,200,${0.55 * depth})`; ctx.stroke();
+    ctx.restore();
+    ctx.save(); pawPath(s); ctx.clip();
+    ctx.translate(-lx * 5 * depth, -ly * 5 * depth); pawPath(s);
+    ctx.lineWidth = 9 * depth; ctx.strokeStyle = `rgba(10,4,2,${0.62 * depth})`; ctx.stroke();
+    ctx.restore();
+    pawPath(s); ctx.lineWidth = 1.2 / Math.max(zoom, 0.3); ctx.strokeStyle = `rgba(30,14,8,${0.35 * depth})`; ctx.stroke();
+    ctx.restore();
+  };
+  const drawTile = (t, clayKey, blend, blendKey, shLen, lightAngle, fine) => {
+    const x0 = t.x - TW / 2, y0 = t.y - TH / 2;
+    ctx.save();
+    ctx.translate(t.x, t.y); ctx.rotate(t.hero ? 0 : t.jit * 0.012); ctx.translate(-t.x, -t.y);
+    const sx = -Math.cos(lightAngle) * shLen, sy = -Math.sin(lightAngle) * shLen;
+    ctx.fillStyle = 'rgba(60,40,20,0.35)'; roundRect(x0 + sx * 0.6, y0 + sy * 0.6, TW, TH, 6); ctx.fill();
+    roundRect(x0, y0, TW, TH, 5); ctx.fillStyle = PAT[clayKey]; ctx.fill();
+    if (blend > 0.001) { ctx.globalAlpha = blend; roundRect(x0, y0, TW, TH, 5); ctx.fillStyle = PAT[blendKey]; ctx.fill(); ctx.globalAlpha = 1; }
+    if (fine > 0.001) {
+      const fk = blend > 0.5 ? blendKey : clayKey;
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.globalAlpha = 0.7 * fine; roundRect(x0, y0, TW, TH, 5); ctx.fillStyle = FINE[fk]; ctx.fill();
+      ctx.globalAlpha = 0.55 * fine * fine; roundRect(x0, y0, TW, TH, 5); ctx.fillStyle = FINE[fk + '2']; ctx.fill();
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    }
+    for (const side of [-1, 1]) {
+      const fx = side < 0 ? x0 : x0 + TW - FL;
+      ctx.fillStyle = 'rgba(255,240,210,0.16)'; ctx.fillRect(fx, y0, FL, TH);
+      const inner = side < 0 ? fx + FL : fx;
+      const g = ctx.createLinearGradient(inner, 0, side < 0 ? inner + shLen * 0.9 : inner - shLen * 0.9, 0);
+      g.addColorStop(0, `rgba(40,20,10,${side < 0 ? 0.42 : 0.12})`); g.addColorStop(1, 'rgba(40,20,10,0)');
+      ctx.fillStyle = g; ctx.fillRect(side < 0 ? inner : inner - shLen * 0.9, y0, shLen * 0.9, TH);
+      ctx.strokeStyle = 'rgba(30,14,8,0.35)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(inner, y0); ctx.lineTo(inner, y0 + TH); ctx.stroke();
+    }
+    const gy = ctx.createLinearGradient(0, y0, 0, y0 + shLen * 0.6);
+    gy.addColorStop(0, 'rgba(40,20,10,0.32)'); gy.addColorStop(1, 'rgba(40,20,10,0)');
+    ctx.fillStyle = gy; ctx.fillRect(x0, y0, TW, shLen * 0.6);
+    ctx.strokeStyle = 'rgba(30,14,8,0.28)'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    for (const o of [0, 11]) { ctx.beginPath(); ctx.arc(t.x, y0 + TH - 30 - o, 52 + o, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke(); }
+    ctx.lineCap = 'butt';
+    roundRect(x0, y0, TW, TH, 5); ctx.strokeStyle = 'rgba(40,20,10,0.5)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.restore();
+  };
+
+  // The cat from above. k = stride count; shake in [0,1] lifts and shakes the right forepaw.
+  const drawCat = (k, shake, shakePhase, lookBack = 0) => {
+    const [bx, by] = bodyPos(k);
+    const stridePh = (k % 1 + 1) % 1;
+    const sway = Math.sin(stridePh * TAU) * 3;
+    const paws = {};
+    for (const n of Object.keys(PAW_OFF)) paws[n] = pawAt(n, k);
+    if (shake > 0) {
+      const p = paws.rf; const [px, py] = toWorld(bx, by, 44, 22);
+      const jx = Math.sin(shakePhase * TAU * 2) * 11 * shake;
+      paws.rf = { x: lerp(p.x, px + jx, shake), y: lerp(p.y, py - 4 * shake, shake), lift: shake };
+    }
+    const lean = bow(k) / BOW;                                       // 1 at the sink: body and head turn toward the tile
+    const bodyRot = Math.atan2(UY, UX) + 0.38 * lean;
+    const headTurn = (shake > 0 ? -0.55 * shake : Math.sin(stridePh * TAU) * 0.05) + 0.5 * lean + 0.75 * lookBack;
+    const [hx, hy] = toWorld(bx, by, 74 - 8 * lean, sway * 0.5 + 26 * lean);
+    const tailSw = Math.sin(stridePh * TAU - 1.2) * 0.9 + (shake > 0 ? Math.sin(shakePhase * TAU * 0.5) * 0.6 : 0);
+    const tailPts = [];
+    for (let i = 0; i <= 10; i++) {
+      const u = i / 10; const along = -60 - u * 84; const across = Math.sin(u * 2.2) * 36 * tailSw;
+      tailPts.push(toWorld(bx, by, along, across));
+    }
+    const silhouette = (ox, oy, soft) => {
+      ctx.save(); ctx.translate(ox, oy);
+      ctx.fillStyle = '#000'; ctx.strokeStyle = '#000'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (const n of Object.keys(PAW_OFF)) {
+        const o = PAW_OFF[n]; const [sx, sy] = toWorld(bx, by, o[0] * 0.7, o[1] * 0.9 + sway * 0.4);
+        const p = paws[n];
+        ctx.lineWidth = 11 + soft;
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(p.x, p.y); ctx.stroke();
+        ctx.beginPath(); ctx.arc(p.x, p.y, 8 + p.lift * 2 + soft * 0.5, 0, TAU); ctx.fill();
+      }
+      ctx.beginPath(); ctx.moveTo(tailPts[0][0], tailPts[0][1]);
+      for (let i = 1; i < tailPts.length; i++) ctx.lineTo(tailPts[i][0], tailPts[i][1]);
+      ctx.lineWidth = 11 + soft; ctx.stroke();
+      ctx.save(); ctx.translate(bx, by); ctx.rotate(bodyRot); ctx.translate(0, sway);
+      ctx.beginPath(); ctx.ellipse(-2, 0, 64 + soft, 25 + soft, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(-40, 0, 30 + soft, 30 + soft, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(40, 0, 26 + soft, 23 + soft, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(62, 0, 14 + soft, 13 + soft, 0, 0, TAU); ctx.fill();     // neck
+      ctx.restore();
+      ctx.save(); ctx.translate(hx, hy); ctx.rotate(bodyRot + headTurn);
+      ctx.beginPath(); ctx.arc(0, 0, 25 + soft, 0, TAU); ctx.fill();
+      for (const s of [-1, 1]) {
+        ctx.beginPath(); ctx.moveTo(-6, s * 13); ctx.lineTo(-20, s * 36); ctx.lineTo(10, s * 25); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+      ctx.restore();
+    };
+    ctx.save(); ctx.globalAlpha = 0.33; silhouette(9, 11, 3); ctx.restore();
+    silhouette(0, 0, 0);
+    ctx.save(); ctx.translate(bx, by); ctx.rotate(bodyRot); ctx.translate(0, sway);
+    ctx.beginPath(); ctx.ellipse(-2, 0, 64, 25, 0, 0, TAU); ctx.clip();
+    const g = ctx.createRadialGradient(-6, -8, 2, -6, -8, 62);
+    g.addColorStop(0, 'rgba(120,110,130,0.5)'); g.addColorStop(0.5, 'rgba(70,64,80,0.2)'); g.addColorStop(1, 'rgba(40,36,48,0)');
+    ctx.fillStyle = g; ctx.fillRect(-80, -40, 160, 80);
+    ctx.restore();
+    if (shake > 0.5) {
+      ctx.save(); ctx.translate(hx, hy); ctx.rotate(bodyRot + headTurn);
+      ctx.fillStyle = `rgba(214,232,106,${(shake - 0.5) * 2})`;
+      for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(15, s * 9, 3.5, 2.2, s * 0.4, 0, TAU); ctx.fill(); }
+      ctx.restore();
+    }
+  };
+  // The tiler's shadow: a standing figure under a low sun, long on the ground.
+  const tilerPath = (sx, sy) => {
+    ctx.beginPath();
+    ctx.ellipse(sx - 150, sy - 330, 58, 66, -0.25, 0, TAU);                                   // head
+    ctx.moveTo(sx - 120, sy - 270);
+    ctx.bezierCurveTo(sx + 10, sy - 300, sx + 60, sy - 160, sx + 40, sy - 60);                 // shoulders and arm
+    ctx.lineTo(sx + 120, sy + 300); ctx.lineTo(sx + 60, sy + 330); ctx.lineTo(sx + 10, sy + 40); // right leg
+    ctx.lineTo(sx - 30, sy + 350); ctx.lineTo(sx - 100, sy + 340); ctx.lineTo(sx - 70, sy - 40); // left leg
+    ctx.bezierCurveTo(sx - 140, sy - 160, sx - 170, sy - 240, sx - 120, sy - 270);
+    ctx.closePath();
+  };
+
+  // ------------------------------------------------------------------ frame
+  const soil = mk(W, H);
+  const heat = mk(W, H);
+  window.renderFrame = function (time) {
+    const t = ((time % DURATION) + DURATION) % DURATION;
+    const b = t / BAR;
+    const bl = ((b + BARS / 2) % BARS) - BARS / 2;                   // loop-centred bar clock, continuous across the seam
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+    ctx.lineWidth = 1; ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'; ctx.setLineDash([]); ctx.shadowBlur = 0;
+
+    // ---- camera
+    const Z_MUSEUM = 1.9, Z_MACRO = 24, Z_BED = 0.92, Z_TILE = 2.2;
+    const heel = [PRINT.x + Math.sin(PRINT.rot) * 1, PRINT.y + 2];
+    const tileC = [0, 0];
+    const bedC = [-40, 0];
+    let zoom, cx, cy;
+    if (b < 1.6) { zoom = Z_MUSEUM; [cx, cy] = tileC; }
+    else if (b < 3.0) { const u = sstep(1.6, 2.75, b); zoom = lerpLog(Z_MUSEUM, Z_MACRO, u); cx = lerp(tileC[0], heel[0], u); cy = lerp(tileC[1], heel[1], u); }
+    else if (b < 4.4) { const u = sstep(3.0, 4.4, b); zoom = lerpLog(Z_MACRO, Z_BED, u); cx = lerp(heel[0], bedC[0], u); cy = lerp(heel[1], bedC[1], u); }
+    else if (b < 10.6) { zoom = Z_BED; [cx, cy] = bedC; }
+    else if (b < 12.0) { const u = sstep(10.6, 12.0, b); zoom = lerpLog(Z_BED, Z_TILE, u); cx = lerp(bedC[0], tileC[0], u); cy = lerp(bedC[1], tileC[1], u); }
+    else if (b < 19.8) { zoom = Z_TILE; [cx, cy] = tileC; }
+    else { zoom = lerpLog(Z_TILE, Z_MUSEUM, sstep(19.8, 20.6, b)); [cx, cy] = tileC; }
+    const fine = sstep(3.0, 12, zoom);
+
+    // ---- clay state and light
+    const macroWet = win(b, 2.45, 2.85, 3.0, 3.01) + (b >= 3.0 && b < 4.4 ? 1 : 0); // at macro the fired clay goes back to wet
+    const dryU = sstep(5.5, 11.5, b);
+    const firedU = sstep(13.2, 14.6, b);
+    const heatU = win(b, 12.5, 14.0, 14.0, 15.6);
+    const heatCurve = Math.pow(heatU, 1.4);
+    const mouth = sstep(12.0, 12.55, b) * (1 - sstep(15.5, 16.2, b));
+    const buriedU = sstep(16.0, 17.8, b);
+    const museumU = b < 3.0 ? 1 - sstep(2.45, 2.85, b) : sstep(19.8, 20.6, b);
+    const sunLen = lerp(12, 22, sstep(5, 11.5, b));
+    const lightAngle = lerp(-2.35, -1.75, museumU);               // toward the light: upper-left sun, museum spot higher
+    const inYard = b >= 2.85 && b < 12.3;
+
+    // ---- background
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.translate(W / 2, H / 2); ctx.scale(zoom, zoom); ctx.translate(-cx, -cy);
+    if (inYard) {
+      ctx.drawImage(ground, -GW / 2, -GW / 2);
+    } else if (b >= 12.3 && b < 19.8) {
+      const base = mix3([24, 14, 8], SOIL, sstep(15.5, 16.2, b));
+      ctx.fillStyle = rgb(base); ctx.fillRect(-1200, -1200, 2400, 2400);
+    } else {
+      ctx.fillStyle = rgb(MUSEUM); ctx.fillRect(-1200, -1200, 2400, 2400);
+      const pool = ctx.createRadialGradient(0, -20, 60, 0, -20, 440);
+      pool.addColorStop(0, `rgba(223,232,255,${0.42 * museumU})`); pool.addColorStop(0.6, `rgba(223,232,255,${0.12 * museumU})`); pool.addColorStop(1, 'rgba(223,232,255,0)');
+      ctx.fillStyle = pool; ctx.fillRect(-600, -600, 1200, 1200);
+    }
+
+    // ---- tiles
+    for (const tile of TILES) {
+      if (!tile.hero && !inYard) continue;
+      if (!tile.hero && zoom > 2.6) continue;
+      let key, blend = 0, blendKey = 'dry';
+      if (b < 3.0) { key = 'fired'; blend = macroWet; blendKey = 'wet'; }
+      else if (b < 13.2) { key = 'wet'; blend = dryU; blendKey = 'dry'; }
+      else if (b < 14.6) { key = 'dry'; blend = firedU; blendKey = 'fired'; }
+      else { key = 'fired'; }
+      drawTile(tile, key, blend, blendKey, sunLen, lightAngle, fine);
+    }
+    // prints: the deep one exists from B_SINK on, and in the museum before the push resets the clay
+    for (const p of PRINTS) {
+      let d;
+      if (p.depth === 1) d = b < 3.0 ? 1 - sstep(2.45, 2.85, b) : sstep(p.b - 0.02, p.b + 0.05, b);
+      else d = (b >= 3.0 && b < 12.0) ? sstep(p.b - 0.02, p.b + 0.05, b) * (1 - sstep(10.8, 11.8, b)) : 0;
+      const floorDark = p.depth === 1 && b < 3.0 ? 1 - sstep(2.45, 2.85, b) : 1;
+      drawPrint(p, p.depth * d, floorDark, lightAngle, zoom);
+    }
+
+    // ---- the cat
+    if (b >= B_IN - 0.6 && b <= B_OUT + 0.6) {
+      const k = strideCount(b);
+      const shakeOn = win(b, B_SINK + 0.04, B_SINK + 0.22, B_SINK + PAUSE - 0.25, B_SINK + PAUSE - 0.02);
+      drawCat(k, shakeOn, (b - B_SINK) / 0.25, win(b, 8.35, 8.6, 8.95, 9.2));
+    }
+
+    // ---- the tiler's shadow (b 10.8-12.0): sweeps in from the right, pauses over the print, moves on
+    const tilerU = win(b, 10.8, 11.05, 11.85, 12.05);
+    if (tilerU > 0) {
+      const travel = sstep(10.8, 11.25, b) * 0.5 + sstep(11.55, 11.95, b) * 0.5;
+      const sx = lerp(560, -620, travel) + PRINT.x * 0.5;
+      ctx.save(); ctx.globalAlpha = 0.45 * tilerU; ctx.fillStyle = 'rgb(30,18,8)';
+      tilerPath(sx, PRINT.y + 40); ctx.fill();
+      ctx.restore();
+    }
+
+    // ---- the soil (b 16-19.8): grains cover the tile; three trowel strokes and a brush clear it
+    const strokes = [
+      { b0: 18.0, x0: -190, y0: -130, x1: 190, y1: -60, w: 112 },
+      { b0: 18.5, x0: 200, y0: 40, x1: -200, y1: 110, w: 122 },
+      { b0: 19.0, x0: -190, y0: 10, x1: 190, y1: -30, w: 104 }
+    ];
+    const brushU = sstep(19.3, 19.8, b);
+    if (b >= 16 && b < 19.9) {
+      const sc = soil.getContext('2d');
+      sc.setTransform(1, 0, 0, 1, 0, 0); sc.globalCompositeOperation = 'source-over'; sc.globalAlpha = 1;
+      sc.clearRect(0, 0, W, H);
+      sc.translate(W / 2, H / 2); sc.scale(zoom, zoom); sc.translate(-cx, -cy);
+      const base = sstep(0.55, 1.0, buriedU);
+      if (base > 0) { sc.fillStyle = rgb(SOIL, base); sc.fillRect(-700, -700, 1400, 1400); }
+      const n = Math.floor(GRAINS.length * buriedU);
+      for (let i = 0; i < n; i++) {
+        const g = GRAINS[i];
+        const drop = Math.min(1, (buriedU * GRAINS.length - i) / 260);
+        sc.fillStyle = rgb(g.c, drop);
+        sc.beginPath(); sc.arc(g.x, g.y - (1 - drop) * 26, g.r * (1 + (1 - drop) * 0.5), 0, TAU); sc.fill();
+      }
+      sc.globalCompositeOperation = 'destination-out';
+      for (const s of strokes) {
+        const u = sstep(s.b0, s.b0 + 0.4, b);
+        if (u <= 0) continue;
+        const ex = lerp(s.x0, s.x1, u), ey = lerp(s.y0, s.y1, u);
+        sc.lineCap = 'round'; sc.strokeStyle = 'rgba(0,0,0,0.92)';
+        for (const [off, wf, lag] of [[0, 0.72, 0], [-s.w * 0.3, 0.5, 0.06], [s.w * 0.28, 0.46, 0.1]]) {
+          const uu = clamp(u - lag, 0, 1) / Math.max(1e-6, 1 - lag);
+          sc.lineWidth = s.w * wf;
+          sc.beginPath(); sc.moveTo(s.x0, s.y0 + off); sc.lineTo(lerp(s.x0, s.x1, uu), lerp(s.y0, s.y1, uu) + off); sc.stroke();
+        }
+      }
+      if (brushU > 0) { sc.fillStyle = `rgba(0,0,0,${brushU})`; sc.fillRect(-700, -700, 1400, 1400); }
+      ctx.restore();
+      ctx.drawImage(soil, 0, 0);
+      ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(zoom, zoom); ctx.translate(-cx, -cy);
+      for (const s of strokes) {
+        const u = sstep(s.b0, s.b0 + 0.4, b);
+        const vis = win(b, s.b0 - 0.1, s.b0 - 0.02, s.b0 + 0.4, s.b0 + 0.5);
+        if (vis <= 0) continue;
+        const ex = lerp(s.x0, s.x1, u), ey = lerp(s.y0, s.y1, u);
+        const ang = Math.atan2(s.y1 - s.y0, s.x1 - s.x0);
+        ctx.save(); ctx.globalAlpha = vis; ctx.translate(ex, ey); ctx.rotate(ang);
+        const hw = s.w * 0.42;
+        const blade = (ox, oy) => { ctx.beginPath(); ctx.moveTo(ox + 6, oy); ctx.quadraticCurveTo(ox - 40, oy - hw, ox - 96, oy - hw * 0.8); ctx.lineTo(ox - 96, oy + hw * 0.8); ctx.quadraticCurveTo(ox - 40, oy + hw, ox + 6, oy); ctx.closePath(); };
+        ctx.fillStyle = 'rgba(20,14,10,0.4)'; blade(10, 12); ctx.fill();
+        ctx.fillStyle = '#aab0b8'; blade(0, 0); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.moveTo(4, -1); ctx.quadraticCurveTo(-40, -hw * 0.9, -92, -hw * 0.7); ctx.lineTo(-92, -hw * 0.45); ctx.quadraticCurveTo(-40, -hw * 0.55, 0, 0); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#6b6f76'; ctx.fillRect(-124, -5, 30, 10);
+        ctx.fillStyle = '#5a3d2a'; ctx.beginPath(); ctx.ellipse(-168, 0, 48, 13, 0, 0, TAU); ctx.fill();
+        ctx.restore();
+      }
+      if (brushU > 0 && brushU < 1) {
+        const bx = lerp(300, -340, brushU);
+        const wob = Math.sin(brushU * 40) * 6;
+        ctx.save(); ctx.globalAlpha = 0.95; ctx.translate(bx, wob); ctx.rotate(0.15);
+        ctx.fillStyle = 'rgba(20,14,10,0.35)'; ctx.fillRect(-30, -160 + 8, 60, 260);               // shadow
+        ctx.fillStyle = '#6a4630'; ctx.fillRect(-13, -300, 26, 150);                             // handle
+        ctx.fillStyle = '#4a3222'; ctx.fillRect(-34, -160, 68, 40);                              // ferrule block
+        ctx.strokeStyle = '#d2b985'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+        for (let i = 0; i < 16; i++) { const x = -30 + i * 4; ctx.beginPath(); ctx.moveTo(x, -122); ctx.lineTo(x + Math.sin(i * 1.7 + brushU * 30) * 4, 90); ctx.stroke(); }
+        ctx.restore();
+      }
+    }
+    // ---- museum label card
+    const labelU = b < 3.0 ? 1 - sstep(1.6, 1.9, b) : sstep(20.6, 21.1, b);
+    if (labelU > 0) {
+      ctx.save(); ctx.globalAlpha = labelU;
+      ctx.translate(PRINT.x + 240, PRINT.y + 150 + (1 - labelU) * 30); ctx.rotate(0.04);
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-44, -27, 92, 60);
+      ctx.fillStyle = '#e9e6dc'; ctx.fillRect(-46, -30, 92, 60);
+      ctx.fillStyle = 'rgba(90,90,96,0.8)';
+      for (const [w, y] of [[60, -16], [44, -6], [52, 4], [30, 14]]) ctx.fillRect(-36, y, w, 2.6);
+      ctx.restore();
+    }
+    ctx.restore();                                                   // end world transform
+
+    // ---- kiln: the dark mouth closes, heat from the edges inward, sparks, shimmer
+    if (mouth > 0 || heatU > 0) {
+      ctx.save();
+      const open = lerp(760, 460, mouth);
+      const g = ctx.createRadialGradient(W / 2, H / 2, open * 0.45, W / 2, H / 2, open);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${0.97 * mouth})`);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+      if (heatU > 0) {
+        const hc = heat.getContext('2d');
+        hc.setTransform(1, 0, 0, 1, 0, 0); hc.globalAlpha = 1; hc.globalCompositeOperation = 'source-over';
+        hc.clearRect(0, 0, W, H); hc.drawImage(canvas, 0, 0);
+        const amp = 3.5 * heatCurve;
+        for (let y = 0; y < H; y += 3) {
+          const dx = Math.sin(y * 0.045 + t * 7.0) * amp + Math.sin(y * 0.11 - t * 4.3) * amp * 0.5;
+          ctx.drawImage(heat, 0, y, W, 3, dx, y, W, 3);
+        }
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const r0 = lerp(620, 120, heatCurve), r1 = 700;
+        const hg = ctx.createRadialGradient(W / 2, H / 2, r0, W / 2, H / 2, r1);
+        hg.addColorStop(0, 'rgba(255,70,10,0)');
+        hg.addColorStop(0.55, `rgba(255,106,26,${0.55 * heatCurve})`);
+        hg.addColorStop(1, `rgba(255,227,160,${0.95 * heatCurve})`);
+        ctx.fillStyle = hg; ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = `rgba(255,90,20,${0.28 * heatCurve})`; ctx.fillRect(0, 0, W, H);
+        for (const s of SPARKS) {
+          const life = ((t * s.sp * 0.35 + s.ph) % 1 + 1) % 1;
+          const x = s.x0 * W + Math.sin(life * 6 + s.w) * 22;
+          const y = H + 30 - life * (H + 60) * (0.6 + s.y0 * 0.6);
+          const a = heatCurve * (1 - life) * 0.9;
+          if (a <= 0.01) continue;
+          ctx.fillStyle = `rgba(255,${160 + (s.ph * 80) | 0},90,${a})`;
+          ctx.beginPath(); ctx.arc(x, y, s.r, 0, TAU); ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+    // ---- museum: glass glare and a cool grade; the yard: a warm sun vignette. Both are functions of museumU.
+    if (museumU > 0) {
+      ctx.save(); ctx.globalAlpha = 0.14 * museumU;
+      const drift = 0.06 * Math.sin(bl * 0.9);                       // the glare creeps as if the viewer shifted
+      const gg = ctx.createLinearGradient(0, 0, W, H);
+      gg.addColorStop(0.3 + drift, 'rgba(255,255,255,0)'); gg.addColorStop(0.47 + drift, 'rgba(255,255,255,1)'); gg.addColorStop(0.52 + drift, 'rgba(255,255,255,1)'); gg.addColorStop(0.7 + drift, 'rgba(255,255,255,0)');
+      ctx.fillStyle = gg; ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+      ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = 0.35 * museumU;
+      ctx.fillStyle = 'rgb(205,220,255)'; ctx.fillRect(0, 0, W, H); ctx.restore();
+    }
+    if (museumU < 1 && b < 12.3) {
+      ctx.save(); ctx.globalAlpha = 0.22 * (1 - museumU); ctx.globalCompositeOperation = 'multiply';
+      const vg = ctx.createRadialGradient(W * 0.35, H * 0.35, 100, W / 2, H / 2, 760);
+      vg.addColorStop(0, 'rgb(255,250,240)'); vg.addColorStop(1, 'rgb(150,110,80)');
+      ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H); ctx.restore();
+    }
+    return canvas.toDataURL('image/png');
+  };
+  window.__tile = { print: { x: Math.round(PRINT.x), y: Math.round(PRINT.y) }, prints: PRINTS.map(p => ({ name: p.name, b: Number(p.b.toFixed(2)), depth: p.depth, x: Math.round(p.x), y: Math.round(p.y) })) };
+  window.ready = true;
+})();
+
+
+
+
+
+let startTime = Date.now();
+function animate() {
+  const time = (Date.now() - startTime) / 1000;
+  const loopDuration = (typeof duration === 'number' && duration > 0) ? duration : 60;
+  window.renderFrame(time % loopDuration);
+  requestAnimationFrame(animate);
+}
+animate();
+
+window.audioDuration = 60;
+
+window.ready = true;
+  </script>
+<script type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 88\\n// DURATION: 60\\n// FORM: museum / the yard appears 0-4.5 | the crossing 4.5-11 | the tiler's shadow 11-12 | the kiln 12-16 | the ground 16-19.5 | museum return 19.5-22\\n// TONAL CENTER: G, mode dorian (G dorian)\\n// MOTIF: D5 F5 G5 Bb4 - two-bar cell: D5 a sixteenth behind beat 1 held a dotted quarter, F5 an eighth on the and of 2, G5 on beat 4 held across the barline, Bb4 a quarter on beat 3 of bar 2, then silence to the next downbeat\\n// HARMONIC PLAN: Gm9 | C9 two-bar loop, one continuous pattern in the bed for all 22 cycles; the bed low-pass is the single automation line - 1200 Hz museum, 600 Hz shadow, opening to 3000 Hz at the kiln peak on cycle 14, closing to 400 Hz buried by 17.8, stepped open 800 / 1400 / 2200 by the three trowel strokes, 1200 Hz again for the return\\n// GROOVE: RolandTR808 hands, not a backbeat - lt on beat 1 as the palm, mt on the and of 2 and on beat 4 a hair late as the heel, rim on 2 and 4 in the quiet sections and on every eighth through the cat crossing as the paw ticks, a soft bd on every beat only from cycle 12.5 to 16 under the kiln; straight 4/4 at a walking pulse, no swing, no fills, finite decays and no reverb on the kit\\n\\nsamples('https://strudel.b-cdn.net/tidal-drum-machines.json')\\n\\nconst hands = stack(\\n  s(\\\"lt ~ ~ ~\\\").bank('RolandTR808').attack(0.001).decay(0.16).sustain(0).gain(0.58),\\n  s(\\\"~ ~ ~ mt ~ ~ mt ~\\\").bank('RolandTR808').attack(0.001).decay(0.13).sustain(0).gain(0.5).late(0.006),\\n  s(\\\"rim*8\\\").bank('RolandTR808').attack(0.001).decay(0.045).sustain(0).gain(0.3)\\n)\\n\\nconst rimBack = s(\\\"~ ~ rim ~ ~ ~ rim ~\\\").bank('RolandTR808').attack(0.001).decay(0.05).sustain(0).gain(0.36)\\n\\nconst pawTest = stack(\\n  s(\\\"lt ~ ~ ~\\\").bank('RolandTR808').attack(0.001).decay(0.3).sustain(0).gain(0.6),\\n  s(\\\"~ mt mt ~\\\").bank('RolandTR808').attack(0.001).decay(0.11).sustain(0).gain(0.44).late(0.006)\\n)\\n\\nconst kilnPulse = s(\\\"bd*4\\\").bank('RolandTR808').attack(0.004).decay(0.18).sustain(0).gain(0.26)\\n\\nconst labelCard = s(\\\"rim\\\").bank('RolandTR808').attack(0.001).decay(0.06).sustain(0).gain(0.4)\\n\\nconst bassLine = note(\\\"\u003cg2 c2>\\\").struct(\\\"x ~ ~ ~ ~ x ~ ~\\\").s(\\\"triangle\\\").lpf(1400).attack(0.015).decay(0.25).sustain(0.15).release(0.2).clip(1.5).gain(0.33)\\n\\nconst bedChord = note(\\\"\u003c[bb3,f4,a4] [bb3,e4,d5]>\\\")\\n\\nconst groundCut = arrange(\\n  [1.8, isaw.range(400, 1000).slow(1.8)],\\n  [0.2, \\\"400\\\"],\\n  [0.5, \\\"800\\\"],\\n  [0.5, \\\"1400\\\"],\\n  [0.5, \\\"2200\\\"]\\n)\\n\\nconst bedCut = arrange(\\n  [11, \\\"1200\\\"],\\n  [1, \\\"600\\\"],\\n  [4, tri.range(600, 3000).slow(4)],\\n  [3.5, groundCut],\\n  [2.5, \\\"1200\\\"]\\n)\\n\\nconst sawLvl = arrange(\\n  [11, \\\"0.1\\\"],\\n  [1, \\\"0.082\\\"],\\n  [4, tri.range(0.09, 0.128).slow(4)],\\n  [3.5, \\\"0.09\\\"],\\n  [2.5, \\\"0.1\\\"]\\n)\\n\\nconst triLvl = arrange(\\n  [11, \\\"0.1\\\"],\\n  [1, \\\"0.083\\\"],\\n  [4, tri.range(0.09, 0.145).slow(4)],\\n  [3.5, \\\"0.088\\\"],\\n  [2.5, \\\"0.1\\\"]\\n)\\n\\nconst leadCell = stack(\\n  note(\\\"[~ d5@5 f5@2 ~@8] ~\\\").clip(0.9),\\n  note(\\\"[~@3 g5] ~\\\").clip(2),\\n  note(\\\"~ [~@2 bb4 ~]\\\").clip(1.1)\\n).slow(2)\\n\\nconst leadHead = note(\\\"[~ d5@5 f5@2 ~@8] ~\\\").clip(0.9).slow(2)\\n\\nconst struck = note(\\\"g6\\\").s(\\\"triangle\\\").attack(0.008).decay(0.25).sustain(0.55).release(2.3).room(0.3).roomsize(2).gain(0.34)\\n\\nconst scrape = s(\\\"white\\\").attack(0.004).decay(0.14).sustain(0)\\n\\n$: arrange(\\n  [3, silence],\\n  [1.5, rimBack],\\n  [2.5, hands.late(0.5)],\\n  [0.75, pawTest],\\n  [3.25, hands.late(0.25)],\\n  [1, rimBack],\\n  [0.5, silence],\\n  [3.5, kilnPulse],\\n  [3.3, silence],\\n  [0.5, hands.late(0.7)],\\n  [0.8, silence],\\n  [0.1, labelCard],\\n  [1.3, silence]\\n)\\n\\n$: arrange(\\n  [3, silence],\\n  [17.5, bassLine.late(1.01)],\\n  [1.5, silence]\\n)\\n\\n$: stack(\\n  bedChord.s(\\\"sawtooth\\\").pan(0.34).gain(sawLvl),\\n  bedChord.add(note(0.06)).s(\\\"sawtooth\\\").pan(0.66).gain(sawLvl),\\n  bedChord.add(note(-0.06)).s(\\\"sawtooth\\\").pan(0.5).gain(sawLvl),\\n  bedChord.add(note(-12)).s(\\\"triangle\\\").pan(0.5).gain(triLvl)\\n).attack(0.15).decay(0.2).sustain(0.75).release(0.7).clip(1.15).hpf(170).lpf(bedCut).lpq(0.7).room(0.25).roomsize(3)\\n\\n$: arrange(\\n  [4, leadCell],\\n  [0.5, silence],\\n  [2, leadCell],\\n  [0.5, leadCell],\\n  [2, silence],\\n  [2, leadCell],\\n  [2.25, silence],\\n  [2, leadCell.add(note(12))],\\n  [0.75, leadCell],\\n  [3.3, silence],\\n  [0.7, leadHead],\\n  [2, leadCell]\\n).s(\\\"triangle\\\").bpf(1000).bpq(0.9).vib(4.5).vibmod(0.1).attack(0.06).decay(0.25).sustain(0.75).release(0.4).room(0.22).roomsize(1.4).late(0.02).gain(0.55)\\n\\n$: arrange(\\n  [14, silence],\\n  [0.1, struck],\\n  [3.9, silence],\\n  [0.1, scrape.hpf(500).lpf(6000).gain(0.26)],\\n  [0.4, silence],\\n  [0.1, scrape.hpf(700).lpf(7000).gain(0.31)],\\n  [0.4, silence],\\n  [0.1, scrape.hpf(900).lpf(8000).gain(0.37)],\\n  [0.2, silence],\\n  [0.5, s(\\\"white\\\").hpf(2200).lpf(8000).attack(0.4).decay(0.15).sustain(0.65).release(0.9).gain(0.1)],\\n  [2.2, silence]\\n)\",\"bpm\":88,\"durationSec\":60,\"renderDurationSec\":63,\"cps\":0.36666666666666664,\"cycles\":22,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+</body>
+</html>

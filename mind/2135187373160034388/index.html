@@ -1,0 +1,1091 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One Thorn</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#ded6ba}canvas{display:block;width:100%;height:100%;object-fit:contain}</style>
+
+    <style id="render-900x900-expand">
+      .max-w-xs, .max-w-sm, .max-w-md, .max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, .max-w-4xl, .max-w-5xl,
+      .cyber-panel, .glass-panel, .interactive-layer, [class*="panel"] {
+        max-width: none !important;
+        width: 100% !important;
+      }
+      html, body {
+        width: 900px;
+        height: 900px;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+    </style>
+  
+</head>
+<body>
+<canvas width="900" height="900" aria-label="A red kite and a black cat on a winter headland"></canvas>
+<script>
+(() => {
+  'use strict'
+  // DURATION: 30
+  const DURATION = 30
+  const RELEASE = 17.5
+  const canvas = document.querySelector('canvas')
+  const ctx = canvas.getContext('2d', { alpha: false })
+  const TAU = Math.PI * 2
+  const ink = '#222732'
+  const lamp = '#f4e1b1'
+  const thorn = [248, 563]
+  const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x))
+  const lerp = (a, b, x) => a + (b - a) * x
+  const smooth = (a, b, t) => {
+    const x = clamp((t - a) / (b - a))
+    return x * x * (3 - 2 * x)
+  }
+  function generator(seed) {
+    return () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return seed / 4294967296
+    }
+  }
+  function surface(width, height) {
+    const c = document.createElement('canvas')
+    c.width = width
+    c.height = height
+    return [c, c.getContext('2d')]
+  }
+  function path(c, points) {
+    c.beginPath()
+    c.moveTo(...points[0])
+    for (let i = 1; i < points.length; i++) c.lineTo(...points[i])
+  }
+  function fill(c, points, color) {
+    path(c, points)
+    c.closePath()
+    c.fillStyle = color
+    c.fill()
+  }
+  function stroke(c, points, color, width) {
+    path(c, points)
+    c.lineWidth = width
+    c.strokeStyle = color
+    c.stroke()
+  }
+  function svgPath(color, data, outline, width = 1) {
+    const p = new Path2D(data)
+    ctx.fillStyle = color
+    ctx.fill(p)
+    if (outline) {
+      ctx.strokeStyle = outline
+      ctx.lineWidth = width
+      ctx.stroke(p)
+    }
+  }
+  function oval(c, x, y, rx, ry, color, angle = 0) {
+    c.beginPath()
+    c.ellipse(x, y, rx, ry, angle, 0, TAU)
+    c.fillStyle = color
+    c.fill()
+  }
+
+  // Each color is a separately carved plate. Flecks expose the underlying stock.
+  const paper = (() => {
+    const [pic, c] = surface(900, 900)
+    const rand = generator(520807)
+    const data = c.createImageData(900, 900)
+    for (let y = 0; y < 900; y++) {
+      for (let x = 0; x < 900; x++) {
+        const i = (y * 900 + x) * 4
+        const q = rand() - .5
+        const dark = q < 0
+        data.data[i] = dark ? 45 : 255
+        data.data[i + 1] = dark ? 37 : 242
+        data.data[i + 2] = dark ? 42 : 195
+        data.data[i + 3] = Math.floor(Math.abs(q) * 37 + 5 * Math.sin(x * .051 + y * .03) ** 2)
+      }
+    }
+    c.putImageData(data, 0, 0)
+    c.lineWidth = .75
+    for (let i = 0; i < 1800; i++) {
+      const x = rand() * 900
+      const y = rand() * 900
+      stroke(c, [[x, y], [x + 1 + 6 * rand(), y - 1]], i % 3 ? '#4638301e' : '#fff1c668', .65)
+    }
+    return pic
+  })()
+
+  const sky = (() => {
+    const [pic, c] = surface(2300, 1700)
+    c.translate(490, 950)
+    const g = c.createLinearGradient(0, -950, 0, 690)
+    g.addColorStop(0, '#879ca5')
+    g.addColorStop(.42, '#b1bcba')
+    g.addColorStop(.72, '#d8cead')
+    g.addColorStop(1, '#ecdcb1')
+    c.fillStyle = g
+    c.fillRect(-490, -950, 2300, 1700)
+
+    const random = generator(56)
+    for (let i = 0; i < 17000; i++) {
+      const x = -480 + 2280 * random()
+      const y = -945 + 1680 * random()
+      c.fillStyle = i % 2 ? '#fbedc33a' : '#53656a28'
+      c.fillRect(x, y, 1 + random() ** 3 * 7, .6 + random() * 1.3)
+    }
+
+    function cloud(x, y, w, h, index) {
+      const rand = generator(index * 7919)
+      const phase = rand() * 10
+      const outline = Array.from({ length: 31 }, (_, j) => {
+        const s = j / 30
+        return [x + s * w, y + Math.sin(s * TAU + phase) * h * .20 - Math.sin(Math.PI * s) * h * (.55 + rand() * .38)]
+      })
+      const bottom = Array.from({ length: 31 }, (_, j) => {
+        const s = 1 - j / 30
+        return [x + s * w, y + Math.sin(s * TAU + phase) * h * .20 + Math.sin(Math.PI * s) * h * (.21 + rand() * .20)]
+      })
+      fill(c, outline.concat(bottom), '#e3dbc05c')
+      c.save()
+      c.clip()
+      for (let k = 0; k < w * .8; k++) {
+        const s = rand()
+        const X = x + s * w
+        const Y = y + (rand() - .7) * h
+        const l = 4 + rand() ** 2 * 85
+        stroke(c, [[X, Y], [X + l * .4, Y - 1], [X + l, Y - 2.5]], k % 4 ? '#f7e7ba57' : '#5767732b', .65 + rand() * 1.6)
+      }
+      c.restore()
+    }
+    ;[
+      [-490, 130, 725, 88], [111, -120, 635, 53], [410, 80, 810, 95],
+      [8, -386, 1087, 93], [797, -575, 860, 107], [-430, -656, 1270, 145],
+      [1030, 240, 749, 75], [-22, 348, 450, 24], [700, 408, 920, 44]
+    ].forEach((cloudParams, i) => cloud(...cloudParams, i + 17))
+
+    const sun = [659, 53, 91]
+    const glow = c.createRadialGradient(sun[0], sun[1], 46, sun[0], sun[1], 170)
+    glow.addColorStop(0, '#f2d99775')
+    glow.addColorStop(1, '#f2d99700')
+    c.fillStyle = glow
+    c.fillRect(475, -132, 367, 370)
+    oval(c, ...sun.slice(0, 2), sun[2], sun[2], '#f6df9a')
+    c.save()
+    c.clip()
+    for (let i = 0; i < 460; i++) {
+      const x = 559 + 204 * random()
+      const y = -45 + 202 * random()
+      stroke(c, [[x, y], [x + 1 + 21 * random(), y]], i % 2 ? '#ad774b33' : '#fff2bf68', .9)
+    }
+    c.restore()
+    return pic
+  })()
+
+  const coast = (() => {
+    const [pic, c] = surface(2200, 1125)
+    const rand = generator(177)
+    c.translate(480, -395)
+    const far = [[-480,537],[-342,532],[-172,514],[7,522],[99,497],[184,502],[323,474],[422,487],[528,446],[597,446],[666,430],[748,449],[810,444],[907,467],[1000,456],[1140,462],[1300,498],[1720,509],[1720,1520],[-480,1520]]
+    fill(c, far, '#8f9c9c')
+    c.save()
+    c.clip()
+    for (let i = 0; i < 1750; i++) {
+      const x = -480 + rand() * 2200
+      const y = 425 + rand() * 139
+      stroke(c, [[x, y], [x + 7 + rand() * 38, y - 2 - rand() * 8]], i % 2 ? '#465c6645' : '#e3d6a546', .8 + rand())
+    }
+    c.restore()
+    const tide = c.createLinearGradient(0, 489, 0, 860)
+    tide.addColorStop(0, '#8a9c9e')
+    tide.addColorStop(.37, '#577181')
+    tide.addColorStop(1, '#364d65')
+    fill(c, [[-480,529],[255,524],[490,515],[708,503],[945,496],[1376,517],[1720,515],[1720,1519],[-480,1519]], tide)
+    c.save()
+    c.clip()
+    for (let i = 0; i < 5200; i++) {
+      const x = -480 + rand() * 2220
+      const y = 500 + rand() ** 1.9 * 1020
+      const spread = clamp((y - 500) / 400)
+      const l = 2 + rand() ** 2 * (18 + 80 * spread)
+      stroke(c, [[x, y], [x + l * .28, y - 1], [x + l, y - rand() * (2 + spread * 4)]],
+        ['#d0d6c268','#b6c8bc4a','#283e5866','#233a4f66','#eee3bd42'][i % 5], .6 + rand() * 2.7)
+    }
+    for (let j = 0; j < 17; j++) {
+      const y = 562 + j * 11 + (j * j) * .44
+      const length = 145 + 28 * j
+      const x = 360 + rand() * 235 + j * 21
+      for (let i = 0; i < 11; i++) {
+        const start = x + i * length / 10 + rand() * 23
+        stroke(c, [[start, y + 10 * Math.cos(i*.21 + j)], [start + rand() * 30, y-2 + 10 * Math.cos(i*.21 + j)]], '#e2dfbe82', 2 + j * .10)
+      }
+    }
+    c.restore()
+    return pic
+  })()
+
+  function bankLine(x) {
+    return 648 + .196 * x + 17 * Math.sin(x * .007 + 2) + 9 * Math.sin(x * .019) + 3 * Math.cos(x * .09)
+  }
+  const bank = (() => {
+    const [pic, c] = surface(2360, 1155)
+    c.translate(580, -485)
+    const rand = generator(18499)
+    const lip = []
+    for (let x = -580; x <= 1780; x += 5) lip.push([x, bankLine(x) + 2 * rand()])
+    const snow = c.createLinearGradient(0, 625, 0, 1280)
+    snow.addColorStop(0, '#e8dfbf')
+    snow.addColorStop(.37, '#b4bcb7')
+    snow.addColorStop(1, '#6f8590')
+    fill(c, lip.concat([[1780,1640],[-580,1640]]), snow)
+    c.save()
+    c.clip()
+    for (let i = 0; i < 6200; i++) {
+      const x = -575 + 1740 * rand()
+      const y = bankLine(x) + rand() ** 2 * 530
+      const l = 3 + 20 * rand() ** 2
+      stroke(c, [[x, y], [x + .44 * l, y - 1], [x + l, y + (rand() - .4) * l * .28]],
+        ['#f5edcf7a','#444e683c','#57647844','#dfd8bc91','#eee6ce88'][i % 5], .6 + rand() * 1.8)
+    }
+    c.restore()
+    stroke(c, lip, '#efe5bc', 4)
+    const rock = [[-580,815],[-385,825],[-252,800],[-142,834],[-22,832],[86,859],[193,849],[279,881],[379,897],[488,963],[576,1018],[656,1044],[720,1125],[906,1184],[1169,1275],[1450,1390],[1780,1505],[1780,1640],[-580,1640]]
+    fill(c, rock, '#3d5062')
+    c.save()
+    c.clip()
+    for (let i = 0; i < 3500; i++) {
+      const x = -580 + rand()*1745
+      const y = 785 + rand()*490
+      const l = 5 + 38 * rand() ** 2
+      stroke(c, [[x,y],[x+l*.28,y+3],[x+l,y+rand()*l*.36]], ['#141d333d','#18233d58','#a4aba28c','#768e9063','#e5ddbb4c'][i%5], .8 + rand()*2)
+    }
+    c.restore()
+    return pic
+  })()
+
+  // The branches and grass are vector linocuts with a dark plate and a snow plate.
+  const branch = [[-65,804,15],[-11,764,13],[37,708,10],[61,658,9],[109,638,8],[149,604,6],[193,607,4],[211,587,4],[224,570,3],[248,563,1.9],[263,538,.5]]
+  const sprigs = [
+    [[37,708,9],[76,688,5],[104,672,3],[133,678,1.5],[148,667,.4]],
+    [[62,657,8],[57,615,3.3],[74,580,2.8],[69,555,.7]],
+    [[74,580,2.2],[101,570,1.8],[120,548,.4]],
+    [[149,604,4],[165,573,3],[157,549,1.5],[170,527,.4]],
+    [[104,673,3],[120,648,2],[143,644,.6]],
+    [[194,606,3],[231,607,2],[272,589,.4]],
+    [[212,586,2.2],[204,561,1.2],[212,537,.4]],
+    [[224,570,2.2],[243,550,1.4],[242,530,.5]]
+  ]
+  function stem(c, line, t, rigidity) {
+    const pts = line.map(([x, y, w], i) => [x + i * rigidity * Math.sin(t * 2.4 + x * .015), y, w])
+    c.lineJoin = 'round'
+    c.lineCap = 'round'
+    for (let i = 1; i < pts.length; i++) {
+      const [x0,y0,w0] = pts[i-1]
+      const [x1,y1,w1] = pts[i]
+      const len = Math.hypot(x1-x0,y1-y0)
+      const nx = (y0-y1)/len
+      const ny = (x1-x0)/len
+      fill(c,[[x0+nx*w0,y0+ny*w0],[x1+nx*w1,y1+ny*w1],[x1-nx*w1,y1-ny*w1],[x0-nx*w0,y0-ny*w0]],ink)
+      if (i % 4 !== 0) stroke(c,[[x0+nx*w0*.76,y0+ny*w0*.76-1],[x1+nx*w1*.8,y1+ny*w1*.8-1]],'#eae1c2', Math.max(1,w1*.51))
+      if (w1 > 2 && i % 2) stroke(c,[[x0,y0],[lerp(x0,x1,.65),lerp(y0,y1,.65)]],'#77716b',1)
+    }
+  }
+  const grasses = (() => {
+    const rand = generator(8071)
+    return Array.from({ length: 112 }, (_, i) => {
+      const x = -380 + 1330 * rand()
+      const y = bankLine(x) + 20 + 165 * rand() ** 2
+      return [x,y,12 + 56*rand()**2,9 + rand()*26,i%6 === 0]
+    })
+  })()
+  function grass(t) {
+    for (const [x,y,h,bend,head] of grasses) {
+      const sway = Math.sin(t * 1.8 + x * .016 + y * .008) * 7
+      const tip = x + bend + sway
+      ctx.beginPath()
+      ctx.moveTo(x,y)
+      ctx.quadraticCurveTo(x+2,y-h*.68,tip,y-h)
+      ctx.strokeStyle = head ? '#4c4844' : '#6b6d63'
+      ctx.lineWidth = head ? 2 : 1.1
+      ctx.stroke()
+      if (head) {
+        const points = [[tip-13,y-h+9],[tip+17,y-h-9],[tip+8,y-h+1]]
+        fill(ctx,points,'#6c604b')
+        stroke(ctx,[points[0],points[1]],'#e4c789',1.2)
+      }
+    }
+  }
+
+  // Kite body: wind-driven center and damped aeroelastic modes. The two cords
+  // are solved by Verlet integration with iterative inextensible-link projection.
+  const STEP = 120
+  const STRAND = 31
+  const RIBBON = 23
+  const STRIDE = 6 + 2 * (STRAND + RIBBON)
+  const counts = Math.round(DURATION * STEP)
+  const states = new Float32Array((counts + 1) * STRIDE)
+  ;(() => {
+    const wind = t => 0.49 * Math.sin(2.3 * t) + 0.23 * Math.sin(5.9 * t + 1.1) + 0.22 * Math.cos(.61*t)
+    let x = 579, y = 280
+    let vx = 0, vy = 0, a = .31, av = 0, yaw = .38, yv = 0, belly = .3, bv = 0
+    const dt = 1 / STEP
+    const tether = 438
+    const string = Array.from({length: STRAND}, (_, i) => {
+      const u = i / (STRAND - 1)
+      const p = [lerp(x, thorn[0], u),lerp(y,thorn[1],u) + 14*Math.sin(u*Math.PI)]
+      return [...p, ...p]
+    })
+    const ribbon = Array.from({length: RIBBON}, (_,i) => [x+16+5*i,y+134+8*i,x+16+5*i,y+134+8*i])
+    const pbd = (chain, h, start, end, speed, t, light) => {
+      for (let i = 1; i < chain.length; i++) {
+        const p = chain[i]
+        const [qx,qy] = p
+        const waving = Math.sin(t * 5 - i * .46) + .37 * Math.cos(t * 2 - i * .84)
+        p[0] += (qx - p[2]) * .985 + dt*dt*(speed + 170 * h * Math.sin(t * 2.8 - i*.4))
+        p[1] += (qy - p[3]) * .985 + dt*dt*(light ? 108 + 166 * waving : 39 + 44*waving)
+        p[2] = qx
+        p[3] = qy
+      }
+      const last = chain.length - 1
+      for (let pass = 0; pass < 12; pass++) {
+        chain[0][0] = start[0]
+        chain[0][1] = start[1]
+        if (end) {
+          chain[last][0] = end[0]
+          chain[last][1] = end[1]
+        }
+        for (let i = 0; i < last; i++) {
+          const p = chain[i], q = chain[i + 1]
+          const dx = q[0] - p[0], dy = q[1] - p[1]
+          const d = Math.max(.001, Math.hypot(dx, dy))
+          const correction = (d - h) / d
+          const first = i === 0
+          const fixedEnd = end && i + 1 === last
+          const f = first || fixedEnd ? 1 : .5
+          if (!first) { p[0] += dx * correction * f; p[1] += dy * correction * f }
+          if (!fixedEnd) { q[0] -= dx * correction * f; q[1] -= dy * correction * f }
+        }
+      }
+    }
+    for (let i = -STEP * 3; i <= counts; i++) {
+      const t = i / STEP
+      const puff = wind(t)
+      const sailFills = smooth(17.5, 18.1, t)
+      const letGo = t >= RELEASE
+      const gust = Math.exp(-((t - 17.85) ** 2) / .55)
+      const pull = 94 + 53 * puff
+      const lift = -83 + 43 * puff
+      vx += dt * (pull - (letGo ? 47 : 0) + 76 * gust - 1.41 * vx)
+      vy += dt * (lift - 24 * sailFills - 129 * gust - 1.41 * vy)
+      x += vx * dt
+      y += vy * dt
+      const ax = thorn[0] - 7 * smooth(16.2,17.5,t)
+      const ay = thorn[1] - 13 * smooth(16.2,17.5,t)
+      if (!letGo) {
+        const r = Math.hypot(x - ax,y - ay)
+        if (r > tether) {
+          const ux = (x - ax) / r, uy = (y - ay) / r
+          x = ax + ux * tether
+          y = ay + uy * tether
+          const outward = Math.max(0,vx*ux+vy*uy)
+          vx -= ux*outward
+          vy -= uy*outward
+        }
+      }
+      const targetAngle = .12 + .54 * puff - .47 * gust + .19 * sailFills
+      av += dt * (21 * (targetAngle - a) - 3.0 * av)
+      a += av * dt
+      const wingFlip = .67 * Math.exp(-((t-10.12)**2)/.55)
+      const targetYaw = .45 + .33 * puff + wingFlip - .26 * gust
+      yv += dt * (19 * (targetYaw - yaw) - 2.9 * yv)
+      yaw += yv * dt
+      bv += dt * (25 * (.37 + .35 * puff + .25 * gust - belly) - 4.8 * bv)
+      belly += bv * dt
+      pbd(string, tether/(STRAND-1), [x,y], letGo ? null : [ax,ay], letGo ? 184 : 48, t, false)
+      pbd(ribbon, 7.3,[x-Math.sin(a)*132, y+Math.cos(a)*132], null, 865-120*sailFills,t,true)
+      if (i < 0) continue
+      const base = i * STRIDE
+      states.set([x,y,a,yaw,belly,puff], base)
+      string.concat(ribbon).forEach((p,j) => states.set(p.slice(0,2), base+6+j*2))
+    }
+  })()
+  function sampleFrame(t) {
+    const raw = t * STEP
+    const index = Math.floor(raw)
+    const base = index * STRIDE
+    const next = Math.min(counts, index + 1) * STRIDE
+    return Array.from({ length: STRIDE }, (_, i) => lerp(states[base+i], states[next+i], raw-index))
+  }
+
+  // Four dyed gores. Model the billow as a continuous surface and print every
+  // facet onto the projected quadrangle, including the carved cloth flecks.
+  const clothRand = generator(205)
+  const clothGrain = Array.from({length:540}, () => [clothRand()*2-1,clothRand()*2-1,clothRand(),clothRand()])
+  function sail(x,y,angle,yaw,billow,t,counterLight) {
+    const ca = Math.cos(angle), sa = Math.sin(angle)
+    const sy = Math.sin(yaw), cy = Math.cos(yaw)
+    const point = (u,v) => {
+      const w = v < -.23 ? (v + 1)/.77 : (1-v)/1.23
+      const X = u * w * 122
+      const Y = v < 0 ? v*103 : v*132
+      const Z = Math.max(0, 1 - u*u) * (1-v*v) * (8+43*billow)
+        + Math.sin(7*v - 3.1*t + u*2) * 4 * u*u*w
+      const xp = X * cy + Z * sy
+      const z = Z*cy-X*sy
+      const p = 650/(650-z)
+      return [x+p*(ca*xp-sa*Y), y+p*(sa*xp+ca*Y)]
+    }
+    const outer = [point(0,-1)]
+    for (let i=1;i<=24;i++) outer.push(point(-1,-1+i/12))
+    for (let i=23;i>=0;i--) outer.push(point(1,-1+i/12))
+    const belly = clamp(billow)
+    fill(ctx,outer, '#892d28')
+    ctx.save()
+    ctx.clip()
+    const rows = [-1,-.83,-.67,-.5,-.35,-.23,-.11,0,.14,.28,.42,.56,.7,.84,1]
+    for (let j=0;j<rows.length-1;j++) {
+      const v0=rows[j],v1=rows[j+1]
+      for (let i=0;i<12;i++) {
+        const u0 = i/6-1, u1 = (i+1)/6-1, u = (u0+u1)*.5, v = (v0+v1)*.5
+        const ribLight = .5 + .34*Math.cos(u*2.2 + .91 + yaw*1.8)
+        const sunlit = .47 + ribLight*.19 + belly*.15 + .05*Math.sin(v*9.1+u*5)
+        const back = smooth(.55,.98,yaw)
+        const highlight = clamp(sunlit + .09*Math.sin(v*1.9-1.2) + .11*back + .29*counterLight)
+        let r = 156 + 92*highlight
+        let g = 24 + 98*highlight + 34*counterLight
+        let b = 30 + 22*highlight
+        if (i<6 && v>-.23) {r -= 30; g -= 28; b -= 4}
+        if (i>=6 && v<-.23) {r += 14;g += 15; b += 7}
+        const P = [point(u0,v0),point(u1,v0),point(u1,v1),point(u0,v1)]
+        const color = 'rgb(' + [r|0,g|0,b|0].join(',') + ')'
+        fill(ctx,P,color)
+        stroke(ctx,P,color,.65)
+      }
+    }
+    // Uninked cedar-like fibers and a thin border left by the stitching.
+    for (const [u,v,size,tint] of clothGrain) {
+      const p0 = point(u,v)
+      const p1 = point(u+size*.054, clamp(v-.028*size,-1,1))
+      stroke(ctx,[p0,p1], tint<.42 ? '#ffdc9a69' : '#681b244a',.5 + .76*size)
+    }
+    const line = fn => Array.from({length:28},(_,i) => fn(i/27))
+    stroke(ctx,line(s=>point(0,s*2-1)),'#7b2f24',2.9)
+    stroke(ctx,line(s=>point(.035,s*2-1)),'#fbbb75',.92)
+    stroke(ctx,line(s=>point(s*2-1,-.23 + .055*(1-(s*2-1)**2))),'#872c24',3.3)
+    stroke(ctx,line(s=>point(s*2-1,-.246 + .055*(1-(s*2-1)**2))),'#fac183',1.2)
+    for (const side of [-1,1]) {
+      stroke(ctx,line(s=>point(.925*side,s*1.94-.97)),side<0?'#f6d193c0':'#783122d8',1.3)
+    }
+    ctx.restore()
+    stroke(ctx,outer,'#632925',2.4)
+    if (counterLight > .01) {
+      ctx.globalAlpha = counterLight * .74
+      stroke(ctx,outer.slice(0,25),'#ffdb87',2.2)
+      ctx.globalAlpha = 1
+    }
+    const knot = point(0,0)
+    stroke(ctx,[point(-.85,-.23),[x,y],point(.67,-.23)],'#6a422d9e',1.1)
+    oval(ctx,...knot,2.7,2.4,'#e6b07c')
+  }
+
+  function tetherLine(points, t) {
+    const visible = t < RELEASE ? points : points.slice(0, points.length - 1)
+    stroke(ctx,visible,'#584738c9',1.9)
+    stroke(ctx,visible.map(([x,y])=>[x-.52,y-.61]),'#f3d29ba6',.75)
+    if (t >= RELEASE) {
+      const [x,y] = points.at(-1)
+      stroke(ctx,[visible.at(-1),[x,y],[x+7,y+4]],'#8c6148',1.4)
+    }
+  }
+  function tail(points,t) {
+    stroke(ctx,points,'#6b3d3e',2)
+    stroke(ctx,points.map(([x,y])=>[x-1,y-.5]),'#e7c18e',.7)
+    for (let i=3;i<points.length-1;i+=4) {
+      const [x,y] = points[i]
+      const [X,Y] = points[i+1]
+      const fall = 15 - i*.29
+      ctx.save()
+      ctx.translate(x,y)
+      ctx.rotate(Math.atan2(Y-y,X-x)+.55*Math.sin(t*5.3-i*.47))
+      const color = i%3 ? '#aa4439' : '#e4ad78'
+      fill(ctx,[[-3,-2],[-fall,-fall*.69],[-fall-4,-fall*.49],[-fall*.72,4],[-3,2]],color)
+      fill(ctx,[[0,0],[fall*.67,fall*.89],[fall*1.15,fall*.72],[fall*.84,-3]],'#bc5a4a')
+      stroke(ctx,[[-fall-2,-fall*.55],[-3,-.2],[fall*.94,fall*.74]],'#e7a777',1.2)
+      oval(ctx,0,0,2.7,2.2,'#833229')
+      ctx.restore()
+    }
+  }
+
+  function cat(t) {
+    const reach = smooth(14.20,16.5,t) * (1-smooth(17.55,18.65,t))
+    const tip = smooth(16.1,17.5,t)
+    const watch = smooth(17.5,19.5,t)
+    const nod = lerp(0,-12,watch) - 1.8*Math.sin(t*1.7)
+    const twitch = 1.4*Math.sin(t*3.1)
+    ctx.save()
+    ctx.translate(84,675)
+    // Tail, the weight on the haunch, then the overlapping shoulder.
+    ctx.beginPath()
+    ctx.moveTo(-49,14)
+    ctx.bezierCurveTo(-109,40,-117+twitch,5,-113+twitch,-9)
+    ctx.bezierCurveTo(-111+twitch,-22,-89+twitch,-18,-94+twitch,0)
+    ctx.lineWidth=14
+    ctx.strokeStyle=ink
+    ctx.lineCap='round'
+    ctx.stroke()
+    svgPath('#252a33','M -67 5 Q -73 -48 -46 -64 Q -20 -77 8 -44 Q 22 -61 53 -78 Q 69 -89 87 -75 L 89 -43 Q 78 -13 66 12 Q 70 33 48 29 L 25 25 Q -31 43 -62 20 Z','#30313a',1)
+    svgPath('#464c55','M -63 5 Q -67 -31 -52 -53 Q -22 -74 -7 -47 Q -37 -58 -53 -27 Q -62 -12 -58 19 Z')
+    svgPath('#111920','M -36 18 Q 29 19 53 -44 Q 82 -58 84 -34 Q 74 -9 66 13 Q 77 32 50 31 L 30 24 Q -8 36 -36 18 Z')
+    svgPath('#a5a297','M -66 4 Q -68 -42 -42 -58 Q -26 -67 -11 -58 Q -49 -60 -60 -26 Z')
+    // The paw stays attached to the body through the close-up of the knot.
+    const px = lerp(69, thorn[0]-84 - tip*7, reach)
+    const py = lerp(13, thorn[1]-675 - tip*13 + 4, reach)
+    ctx.beginPath()
+    ctx.moveTo(53,-43)
+    ctx.quadraticCurveTo(75+26*reach,-12-61*reach,px,py)
+    ctx.strokeStyle='#111920'
+    ctx.lineWidth=19-6*reach
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(61,-42)
+    ctx.quadraticCurveTo(81+25*reach,-20-57*reach,px,py-4)
+    ctx.strokeStyle='#8b8a83'
+    ctx.lineWidth=2.3
+    ctx.stroke()
+    if (reach>.58) stroke(ctx,[[px-2,py-3],[px+6,py-7],[px+5,py-11]],'#eadac2',1.5)
+    ctx.translate(72 + 6*reach, -67 + nod)
+    ctx.rotate(-.10 - .27*watch)
+    const ear = 2.7*Math.sin(t*2.6)*Math.exp(-((t-13.4)**2))
+    svgPath('#191f2a','M -40 -3 Q -44 -26 -35 -56 Q -16 -52 -5 -33 Q 4 -37 20 -34 L 38 ' + (-61+ear) + ' Q 44 -49 42 -24 Q 50 -11 56 0 Q 62 9 50 17 Q 38 20 33 28 Q 18 40 -4 35 Q -32 30 -40 -3 Z','#131c24',1.6)
+    svgPath('#8e5a5b','M -33 -49 Q -21 -44 -14 -33 L -30 -24 Q -33 -33 -33 -49 Z')
+    svgPath('#9b6562','M 36 -52 L 40 -29 L 23 -32 Z')
+    svgPath('#616472','M -39 -7 Q -44 -26 -35 -56 L -31 -47 Q -37 -22 -30 -8 Q -26 3 -23 6 Z')
+    svgPath('#3b414e','M -10 7 Q 8 -10 36 -7 Q 39 3 53 4 Q 56 12 46 15 Q 37 14 33 20 Q 10 28 -10 7 Z')
+    const blink = Math.max(Math.exp(-((t-5.71)**2)/.008), Math.exp(-((t-14.22)**2)/.008),Math.exp(-((t-27.68)**2)/.009))
+    const look = 2*watch+3*reach
+    oval(ctx,14,-5,14.6,lerp(10.7,1.2,blink),'#edc872',-.22)
+    oval(ctx,18+look,-6-2*watch,5.8,lerp(6,1,blink),'#151c25')
+    if (blink<.65) oval(ctx,17+look,-8-2*watch,1.6,1.35,'#fff1bc')
+    svgPath('#dc9b88','M 48 1 Q 56 -2 59 1 Q 60 5 53 8 Z')
+    for (let i=0;i<3;i++) {
+      ctx.beginPath()
+      ctx.moveTo(40,12+i*3)
+      ctx.quadraticCurveTo(56,8+i*7,70+i*3,8+i*11)
+      ctx.strokeStyle='#e2d5b6'
+      ctx.lineWidth=.85
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  const grit = (() => {
+    const rand = generator(2039)
+    return Array.from({length:155},()=>[rand(),rand(),rand(),rand()])
+  })()
+  function spindrift(t, back) {
+    for (const [u,v,d,w] of grit) {
+      if ((d<.66) !== back) continue
+      const x = ((u*1080 + t*(39+95*d)) % 1080) - 90
+      const y = ((v*970 - t*(8+44*d) + 9700) % 970) - 36 + 13*Math.sin(t*2+u*200)
+      const length = (2+15*w*w) * (.55+d)
+      const alpha = (.10+.42*w) * (.67+.32*Math.sin(t*1.43+v*700))
+      ctx.globalAlpha = alpha
+      stroke(ctx,[[x,y],[x+length,y-length*.34]],w>.74?'#fcf1ce':'#fbf2e0',.75+d*1.6)
+    }
+    ctx.globalAlpha = 1
+  }
+  function camera(t, x, y) {
+    if (t < 7.5) {
+      const e = smooth(0,7.5,t)
+      return [lerp(428,417,e),lerp(429,421,e),lerp(1,1.10,e)]
+    }
+    if (t < 12.5) {
+      const e = smooth(7.5,12.5,t)
+      return [x+25-e*38,y+20+e*17,1.95+.29*e]
+    }
+    if (t < RELEASE) {
+      const e = smooth(12.5,17.5,t)
+      return [lerp(205,234,e),lerp(557,563,e),lerp(2.6,3.22,e)]
+    }
+    if (t < 25) {
+      const e = smooth(17.5,22.2,t)
+      return [lerp(x-103,x+25,e),lerp(y+102,y+20,e),lerp(1.16,1.38,e)]
+    }
+    const span = Math.max(x-100,660-y)
+    return [(x+138)*.5,(y+642)*.5,Math.min(.80,640/span)]
+  }
+  window.renderFrame = (seconds) => {
+    const t = clamp(seconds,0,DURATION)
+    const f = sampleFrame(t)
+    const [x,y,a,yaw,billow] = f
+    const cord = Array.from({length:STRAND},(_,i)=>[f[6+i*2],f[7+i*2]])
+    const ribbon = Array.from({length:RIBBON},(_,i)=>[f[6+(STRAND+i)*2],f[7+(STRAND+i)*2]])
+    const [cx,cy,zoom] = camera(t,x,y)
+    ctx.reset()
+    ctx.fillStyle='#9caaa9'
+    ctx.fillRect(0,0,900,900)
+    // Atmospheric layers move less than the foreground, as on a multiplane stand.
+    const xParallax = lerp(cx,460,.44)
+    const yParallax = lerp(cy,420,.35)
+    ctx.setTransform(zoom,0,0,zoom,450-xParallax*zoom,450-yParallax*zoom)
+    ctx.drawImage(sky,-490,-950)
+    ctx.drawImage(coast,-480,395)
+    ctx.resetTransform()
+    spindrift(t,true)
+    ctx.setTransform(zoom,0,0,zoom,450-cx*zoom,450-cy*zoom)
+    ctx.drawImage(bank,-580,485)
+    const foot = ctx.createRadialGradient(102,716,2,102,716,106)
+    foot.addColorStop(0,'#53626c64')
+    foot.addColorStop(1,'#53626c00')
+    ctx.save()
+    ctx.translate(0,536)
+    ctx.scale(1,.25)
+    ctx.fillStyle=foot
+    ctx.fillRect(-17,596,238,240)
+    ctx.restore()
+    grass(t)
+    for (const s of sprigs) stem(ctx,s,t,.28)
+    stem(ctx,branch,t,0)
+    if (t < RELEASE) {
+      const [tx,ty]=cord.at(-1)
+      ctx.strokeStyle='#bd8d55'
+      ctx.lineWidth=2
+      ctx.beginPath()
+      ctx.ellipse(tx+1,ty-1,5.3,3.8,-.43,0,TAU)
+      ctx.stroke()
+    }
+    if (t < RELEASE) tetherLine(cord,t)
+    cat(t)
+    ctx.save()
+    const depth = t < 25 ? 1 : lerp(.82,.47,smooth(25,30,t))
+    ctx.translate(x,y)
+    ctx.scale(depth,depth)
+    ctx.translate(-x,-y)
+    if (t >= RELEASE) tetherLine(cord,t)
+    tail(ribbon,t)
+    const sunDistance = Math.hypot(x-cx-659+xParallax,y-cy-53+yParallax)
+    const counterLight = (1-smooth(32,170,sunDistance)) * smooth(18,20,t)
+    sail(x,y,a,yaw,billow,t,counterLight)
+    ctx.restore()
+    ctx.resetTransform()
+    spindrift(t,false)
+    ctx.drawImage(paper,0,0)
+  }
+  window.renderFrame(0)
+  window.ready = true
+})()
+
+
+    // Wrap initAudio to expose variables to window after creation
+    if (typeof initAudio === 'function') {
+      const _originalInitAudio = initAudio;
+      initAudio = async function() {
+        await _originalInitAudio();
+        // Expose parts/loops to window (various naming conventions)
+        // Standard *Part naming
+        if (typeof bassPart !== 'undefined') window.bassPart = bassPart;
+        if (typeof leadPart !== 'undefined') window.leadPart = leadPart;
+        if (typeof drumPart !== 'undefined') window.drumPart = drumPart;
+        if (typeof arpPart !== 'undefined') window.arpPart = arpPart;
+        if (typeof padPart !== 'undefined') window.padPart = padPart;
+        if (typeof kickPart !== 'undefined') window.kickPart = kickPart;
+        if (typeof snarePart !== 'undefined') window.snarePart = snarePart;
+        if (typeof hihatPart !== 'undefined') window.hihatPart = hihatPart;
+        if (typeof chordPart !== 'undefined') window.chordPart = chordPart;
+        if (typeof melodyPart !== 'undefined') window.melodyPart = melodyPart;
+        if (typeof synthPart !== 'undefined') window.synthPart = synthPart;
+        // Standard *Loop naming
+        if (typeof bassLoop !== 'undefined') window.bassLoop = bassLoop;
+        if (typeof drumLoop !== 'undefined') window.drumLoop = drumLoop;
+        if (typeof arpLoop !== 'undefined') window.arpLoop = arpLoop;
+        if (typeof padLoop !== 'undefined') window.padLoop = padLoop;
+        if (typeof mainLoop !== 'undefined') window.mainLoop = mainLoop;
+        // loop* naming convention (e.g., loopKick, loopBass)
+        if (typeof loopKick !== 'undefined') window.loopKick = loopKick;
+        if (typeof loopSnare !== 'undefined') window.loopSnare = loopSnare;
+        if (typeof loopBass !== 'undefined') window.loopBass = loopBass;
+        if (typeof loopPad !== 'undefined') window.loopPad = loopPad;
+        if (typeof loopArp !== 'undefined') window.loopArp = loopArp;
+        if (typeof loopArpLow !== 'undefined') window.loopArpLow = loopArpLow;
+        if (typeof loopArpHigh !== 'undefined') window.loopArpHigh = loopArpHigh;
+        if (typeof loopHihat !== 'undefined') window.loopHihat = loopHihat;
+        if (typeof loopChord !== 'undefined') window.loopChord = loopChord;
+        if (typeof loopMelody !== 'undefined') window.loopMelody = loopMelody;
+        // Expose synths
+        if (typeof bassSynth !== 'undefined') window.bassSynth = bassSynth;
+        if (typeof leadSynth !== 'undefined') window.leadSynth = leadSynth;
+        if (typeof padSynth !== 'undefined') window.padSynth = padSynth;
+        if (typeof arpSynth !== 'undefined') window.arpSynth = arpSynth;
+        if (typeof arpLowSynth !== 'undefined') window.arpLowSynth = arpLowSynth;
+        if (typeof arpHighSynth !== 'undefined') window.arpHighSynth = arpHighSynth;
+        if (typeof kickSynth !== 'undefined') window.kickSynth = kickSynth;
+        if (typeof snareSynth !== 'undefined') window.snareSynth = snareSynth;
+        if (typeof drumSynth !== 'undefined') window.drumSynth = drumSynth;
+        if (typeof hihatSynth !== 'undefined') window.hihatSynth = hihatSynth;
+        // Volume controls and master effects (critical for audio capture)
+        if (typeof vols !== 'undefined') window.vols = vols;
+        if (typeof masterFilter !== 'undefined') window.masterFilter = masterFilter;
+        if (typeof masterReverb !== 'undefined') window.masterReverb = masterReverb;
+        if (typeof masterComp !== 'undefined') window.masterComp = masterComp;
+        if (typeof masterDelay !== 'undefined') window.masterDelay = masterDelay;
+      };
+    }
+  
+</script>
+
+    <script id="html-import-audio-capture">
+      // Store duration for offline render
+      window.audioDuration = 30;
+
+      // Create initToneJsEngine wrapper for offline audio capture
+      // This initializes audio and starts all parts for offline rendering
+      // Accepts optional offlineTransport for Tone.Offline compatibility
+      window.initToneJsEngine = async function(offlineTransport) {
+        // Initialize audio — creates instruments, parts, and schedules song structure
+        // Inside Tone.Offline, Tone.Transport resolves to the offline transport,
+        // so setupSongStructure() events are correctly placed on the offline transport
+        if (typeof initAudio === 'function') {
+          await initAudio();
+        }
+
+        // Stop all parts that may have been started in initAudio
+        const partVars = ['bassPart', 'leadPart', 'drumPart', 'arpPart', 'padPart', 'kickPart', 'snarePart', 'hihatPart', 'chordPart', 'melodyPart', 'synthPart'];
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+
+        // Now start all parts at a consistent offset
+        const startOffset = 0.05; // 50ms offset for safety
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+
+        // Also start any loops (both *Loop and loop* naming conventions)
+        const loopVars = [
+          'bassLoop', 'drumLoop', 'arpLoop', 'padLoop', 'mainLoop',
+          'loopKick', 'loopSnare', 'loopBass', 'loopPad', 'loopArp',
+          'loopArpLow', 'loopArpHigh', 'loopHihat', 'loopChord', 'loopMelody'
+        ];
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+      };
+    </script>
+    <script id="auto-start-script">
+      window.addEventListener('load', async () => {
+        await new Promise(r => setTimeout(r, 500));
+        const startBtn = document.getElementById('startBtn') ||
+                        document.querySelector('.btn-start') ||
+                        document.querySelector('.btn-engage') ||
+                        document.querySelector('.cyber-btn') ||
+                        document.querySelector('button[onclick]') ||
+                        document.querySelector('button');
+        if (startBtn) {
+          console.log('🎵 Auto-starting audio...');
+          startBtn.click();
+          document.body.classList.add('auto-started');
+
+          // Wait for audio to actually start before signaling ready
+          // The click handler is async, so we need to wait for isPlaying to become true
+          await new Promise(resolve => {
+            const checkPlaying = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                resolve();
+              } else {
+                setTimeout(checkPlaying, 50);
+              }
+            };
+            // Start checking, but also set a max timeout of 3 seconds
+            const timeout = setTimeout(() => resolve(), 3000);
+            const check = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                clearTimeout(timeout);
+                resolve();
+              } else {
+                setTimeout(check, 50);
+              }
+            };
+            check();
+          });
+        }
+        
+      });
+      // DURATION: 30
+    </script>
+  
+
+        <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+        <div id="audio-controls"><button id="audio-toggle">▶ Play</button></div>
+<script id="clawed-strudel-bootstrap" type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 96\\n// DURATION: 30\\n// FORM: headland 1-3, cloth 4-5, thorn 6-7, lift 8-10, horizon 11-12\\n// TONAL CENTER: D Dorian\\n// MOTIF: D5 F5 E5 A4, a pickup in quarter and eighth values that comes to rest on D\\n// HARMONIC PLAN: Dm(add9), Cmaj7/D, G6/D. Open G/D at the release, then Dm6 without its fifth.\\n// PHRASE RULE: Leave the second half of each opening phrase bare. Contract the pickup as the cord tightens, then stretch the last repetition across the horizon.\\n\\n$: note(\\\"\u003c[d5 ~ [f5 e5] a4] [~ d5 ~ a4] [c5 ~ [e5 d5] ~] [d5 [f5 e5] a4 ~] [b4 ~ [a4 g4] e5] [~ d5 ~ f5] [~ ~ [d5 f5] e5] [[d6, g5] ~ [b5 a5] f5] [e5 [d5 e5] g5 ~] [f5 ~ a4 [c5 b4]] [d5 ~ [f5 e5] a4] [~ d5 ~ ~]>\\\")\\n  .s('triangle').attack(.012).decay(.21).sustain(.12).release(.48).lpf(2950)\\n  .room(.48).roomsize(2.6).pan(.36)\\n  .gain(\\\"\u003c.29 .29 .26 .3 .27 .24 .24 .37 .32 .26 .22 .19>\\\")\\n\\n$: note(\\\"\u003c[d4,f4,e5] [d4,a4] [c4,e4,b4] [d4,f4,a4] [g3,b3,e4] [d4,f4,a4] [e4,g4,b4] [g3,d4,b4] [g3,e4,a4] [c4,e4,b4] [d4,f4,b4] [d4,f4,e4]>\\\")\\n  .s('triangle').attack(.39).decay(.5).sustain(.56).release(.63).lpf(910)\\n  .room(.43).roomsize(2.3).pan(.55)\\n  .gain(\\\"\u003c.085 .08 .095 .095 .1 .071 .066 .15 .116 .096 .067 .06>\\\")\\n\\n$: note(\\\"\u003cd3 d3 c3 d3 g2 d3 e3 [g2 ~ d3 ~] [g2 ~ a2 ~] [c3 ~ g3 ~] d3 [d3 ~ ~ ~]>\\\")\\n  .s('sine').attack(.11).decay(.47).sustain(.51).release(.56)\\n  .gain(\\\"\u003c.22 .19 .18 .2 .19 .15 .14 .3 .21 .17 .14 .1>\\\")\\n\\n$: note(\\\"\u003c[~ ~ a5 ~] ~ [~ ~ g5 ~] [~ ~ ~ d6] [e6 ~ ~ ~] ~ ~ [[d6,g6,b6] ~ e6 ~] [~ e6 ~ d6] [~ ~ c6 ~] [~ ~ a5 ~] ~>\\\")\\n  .s('sine').attack(.009).decay(.39).sustain(.08).release(.83)\\n  .room(.56).roomsize(3.1).pan(.72)\\n  .gain(\\\"\u003c.06 .06 .06 .075 .078 .06 .06 .142 .081 .061 .035 .025>\\\")\\n\\n$: s(\\\"\u003c~ ~ ~ [~ pink ~ ~] ~ ~ [~ ~ ~ pink] [pink ~ ~ ~] ~ ~ ~ ~>\\\")\\n  .attack(.105).decay(.39).sustain(.03).release(.64).hpf(680).lpf(2280)\\n  .room(.25).pan(.58).gain(\\\"\u003c.1 .1 .1 .21 .1 .1 .23 .62 .1 .1 .1 .1>\\\")\\n\",\"bpm\":96,\"durationSec\":30,\"renderDurationSec\":30,\"cps\":0.4,\"cycles\":12,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+<script id="live-loop">
+(() => {
+  const start = performance.now()
+  const tick = async () => {
+    const seconds = window.__strudelVizTime?.() ?? (performance.now() - start) / 1000
+    await window.renderFrame(seconds % (window.audioDuration || 60))
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+})()
+</script>
+</body>
+</html>

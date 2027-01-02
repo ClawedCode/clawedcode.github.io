@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  
+  <style>
+    
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+  </style>
+    <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+</head>
+<body>
+    <div id="audio-controls">
+      <button id="audio-toggle" disabled title="Loading Strudel…">⏳ Loading…</button>
+    </div>
+  <script>
+window._errors = [];
+window.addEventListener('error', (e) => {
+  window._errors.push(e.message + ' at ' + e.filename + ':' + e.lineno);
+  console.error(e.message, e.filename, e.lineno);
+});
+
+// DURATION: 60
+const W=900,H=900,TAU=Math.PI*2,SEED=88385,DUR=60,CELL=6;
+const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
+const out=canvas.getContext('2d');
+function mul32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function stream(n){const f=mul32((n*2654435761)>>>0);for(let i=0;i<11;i++)f();return f}
+const rd=(R,a,b)=>a+R()*(b-a);
+const ri=(R,a,b)=>Math.floor(rd(R,a,b+1));
+const ch=(R,p)=>R()<p;
+const pk=(R,a)=>a[Math.min(a.length-1,(R()*a.length)|0)];
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+const sm=t=>t*t*(3-2*t);
+const ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+function hash(x,y){const n=Math.sin(x*127.1+y*311.7+SEED*74.7)*43758.5453;return n-Math.floor(n)}
+function vn(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf);
+  return hash(xi,yi)*(1-u)*(1-v)+hash(xi+1,yi)*u*(1-v)+hash(xi,yi+1)*(1-u)*v+hash(xi+1,yi+1)*u*v}
+function fbm(x,y,o){let a=.5,f=1,t=0,n=0;for(let i=0;i<(o||4);i++){t+=vn(x*f,y*f+i*17)*a;n+=a;a*=.5;f*=2.03}return t/n}
+
+function resample(pts,step){
+  if(pts.length<2)return pts.slice();
+  const o=[[pts[0][0],pts[0][1]]];let need=step;
+  for(let i=1;i<pts.length;i++){
+    let x0=pts[i-1][0],y0=pts[i-1][1];const x1=pts[i][0],y1=pts[i][1];
+    let d=Math.hypot(x1-x0,y1-y0);
+    while(d>=need&&d>0){const t=need/d;x0+=(x1-x0)*t;y0+=(y1-y0)*t;o.push([x0,y0]);d=Math.hypot(x1-x0,y1-y0);need=step}
+    need-=d;
+  }
+  const l=pts[pts.length-1],e=o[o.length-1];
+  if(Math.hypot(l[0]-e[0],l[1]-e[1])>step*.2||o.length<2)o.push([l[0],l[1]]);
+  return o;
+}
+function chaikin(pts,closed,it){
+  while(it-->0){
+    const o=[],n=pts.length;if(n<3)return pts;
+    if(!closed)o.push(pts[0]);
+    const end=closed?n:n-1;
+    for(let i=0;i<end;i++){const a=pts[i],b=pts[(i+1)%n];o.push([a[0]*.75+b[0]*.25,a[1]*.75+b[1]*.25],[a[0]*.25+b[0]*.75,a[1]*.25+b[1]*.75])}
+    if(!closed)o.push(pts[n-1]);
+    pts=o;
+  }
+  return pts;
+}
+const curve=(pts,it)=>chaikin(pts,false,it===undefined?3:it);
+const loop=(pts,it)=>{const c=chaikin(pts,true,it===undefined?3:it);return c.concat([c[0]])};
+function arc(cx,cy,rx,ry,a0,a1,n){const p=[];const N=n||Math.max(16,Math.round((rx+ry)*.35));for(let i=0;i<=N;i++){const t=a0+(a1-a0)*i/N;p.push([cx+Math.cos(t)*rx,cy+Math.sin(t)*ry])}return p}
+const ring=(cx,cy,r,n)=>arc(cx,cy,r,r,0,TAU,n);
+function blob(R,cx,cy,rx,ry,wob){
+  const n=ri(R,7,11),p=[],ph=rd(R,0,TAU),k=wob===undefined?.22:wob;
+  for(let i=0;i<n;i++){const t=i/n*TAU,m=1+Math.sin(t*2+ph)*k+rd(R,-k*.5,k*.5);p.push([cx+Math.cos(t)*rx*m,cy+Math.sin(t)*ry*m])}
+  return loop(p);
+}
+function bbox(p){let a=1e9,b=1e9,c=-1e9,d=-1e9;for(const q of p){if(q[0]<a)a=q[0];if(q[1]<b)b=q[1];if(q[0]>c)c=q[0];if(q[1]>d)d=q[1]}return[a,b,c,d]}
+function rot(pts,cx,cy,a){const s=Math.sin(a),c=Math.cos(a);return pts.map(p=>{const x=p[0]-cx,y=p[1]-cy;return[cx+x*c-y*s,cy+x*s+y*c]})}
+function wobble(R,rs,amp){
+  const n=rs.length,q=new Array(n);
+  const P1=rd(R,0,7),P2=rd(R,0,7),P3=rd(R,0,7),F1=rd(R,1.4,3),F2=rd(R,5,9),dr=rd(R,-.4,.4);
+  for(let i=0;i<n;i++){
+    const t=n>1?i/(n-1):0,A=rs[i>0?i-1:0],B=rs[i<n-1?i+1:n-1];
+    let nx=-(B[1]-A[1]),ny=B[0]-A[0];const d=Math.hypot(nx,ny)||1;nx/=d;ny/=d;
+    const off=amp*(.58*Math.sin(t*F1*2+P1)+.27*Math.sin(t*F2+P2)+.15*Math.sin(t*19+P3)+dr*(t-.5));
+    q[i]=[rs[i][0]+nx*off+rd(R,-.3,.3),rs[i][1]+ny*off+rd(R,-.3,.3)];
+  }
+  return q;
+}
+
+const PAPER='#f0e6da';
+const LEVELS=13;
+function screens(cx,angleDeg,cell){
+  const pats=[];
+  for(let i=0;i<LEVELS;i++){
+    const t=i/(LEVELS-1);
+    const tile=document.createElement('canvas');tile.width=cell;tile.height=cell;
+    const c=tile.getContext('2d');
+    if(t>=.995){c.fillStyle='#000';c.fillRect(0,0,cell,cell)}
+    else if(t>.76){
+      c.fillStyle='#000';c.fillRect(0,0,cell,cell);
+      const r=cell*Math.sqrt((1-t)/Math.PI);
+      c.globalCompositeOperation='destination-out';
+      for(const o of [[0,0],[cell,0],[0,cell],[cell,cell]]){c.beginPath();c.arc(o[0],o[1],r,0,TAU);c.fill()}
+    } else if(t>.004){
+      const r=cell*Math.sqrt(t/Math.PI);
+      c.fillStyle='#000';c.beginPath();c.arc(cell/2,cell/2,r,0,TAU);c.fill();
+    }
+    const p=cx.createPattern(tile,'repeat');
+    if(p.setTransform)p.setTransform(new DOMMatrix().rotateSelf(angleDeg));
+    pats.push(p);
+  }
+  return pats;
+}
+
+function separation(ink,angleDeg){
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const cx=cv.getContext('2d');
+  cx.lineCap='round';cx.lineJoin='round';
+  const pats=screens(cx,angleDeg,CELL);
+  const tone=v=>pats[clamp(Math.round(clamp(v,0,1)*(LEVELS-1)),0,LEVELS-1)];
+  const path=P=>{cx.beginPath();for(let i=0;i<P.length;i++){i?cx.lineTo(P[i][0],P[i][1]):cx.moveTo(P[i][0],P[i][1])}cx.closePath()};
+  const S={
+    name:ink.name,ctx:cx,canvas:cv,
+    flood(v,a){cx.save();cx.globalAlpha=a===undefined?1:a;cx.fillStyle=tone(v===undefined?1:v);cx.fillRect(0,0,W,H);cx.restore()},
+    fill(P,v,o){o=o||{};cx.save();cx.globalAlpha=o.a===undefined?1:o.a;cx.fillStyle=tone(v);path(P);cx.fill();cx.restore()},
+    rect(x,y,w,h,v,o){S.fill([[x,y],[x+w,y],[x+w,y+h],[x,y+h]],v,o)},
+    disc(x,y,r,v,o){S.fill(ring(x,y,r),v,o)},
+    ramp(P,v0,v1,dir,bands){
+      const b=bands||9,[x0,y0,x1,y1]=bbox(P);
+      cx.save();path(P);cx.clip();
+      for(let i=0;i<b;i++){
+        const t=i/(b-1);cx.fillStyle=tone(lerp(v0,v1,t));
+        if(dir==='x')cx.fillRect(x0+(x1-x0)*i/b-1,y0-1,(x1-x0)/b+2,y1-y0+2);
+        else cx.fillRect(x0-1,y0+(y1-y0)*i/b-1,x1-x0+2,(y1-y0)/b+2);
+      }
+      cx.restore();
+    },
+    line(R,pts,o){
+      o=o||{};
+      const w=o.w===undefined?1.6:o.w;
+      const rs=resample(pts,Math.max(2.4,w*1.4));
+      if(rs.length<2)return;
+      const q=wobble(R,rs,o.amp===undefined?w*.3+.55:o.amp);
+      cx.save();cx.globalAlpha=o.a===undefined?1:o.a;cx.strokeStyle='#000';cx.lineCap='round';
+      if(o.taper){
+        for(let i=1;i<q.length;i++){
+          const t=i/(q.length-1);
+          let e=o.taper==='out'?.2+.8*(1-t):o.taper==='in'?.2+.8*t:.25+.75*Math.min(1,Math.min(t,1-t)/.22);
+          cx.lineWidth=Math.max(.4,w*e);cx.beginPath();cx.moveTo(q[i-1][0],q[i-1][1]);cx.lineTo(q[i][0],q[i][1]);cx.stroke();
+        }
+      } else {
+        cx.lineWidth=w;cx.beginPath();
+        let lift=true;
+        for(let i=0;i<q.length;i++){
+          if(lift)cx.moveTo(q[i][0],q[i][1]);else cx.lineTo(q[i][0],q[i][1]);
+          lift=o.gap?ch(R,o.gap):false;
+        }
+        cx.stroke();
+      }
+      cx.restore();
+      if(o.pool&&w>=1.5){S.dot(R,q[0][0],q[0][1],w*.62);S.dot(R,q[q.length-1][0],q[q.length-1][1],w*.7)}
+    },
+    dot(R,x,y,r,a){
+      const p=[],ph=rd(R,0,7);
+      for(let i=0;i<=9;i++){const t=i/9*TAU,m=1+.2*Math.sin(t*2+ph);p.push([x+Math.cos(t)*r*m,y+Math.sin(t)*r*m])}
+      cx.save();cx.globalAlpha=a===undefined?1:a;cx.fillStyle='#000';path(p);cx.fill();cx.restore();
+    },
+    hatch(R,P,sp,ang,o){
+      o=o||{};const [x0,y0,x1,y1]=bbox(P);const cxm=(x0+x1)/2,cym=(y0+y1)/2,d=Math.hypot(x1-x0,y1-y0);
+      cx.save();path(P);cx.clip();
+      const n=Math.ceil(d/sp);
+      for(let i=-n;i<=n;i++){
+        const seg=rot([[cxm-d,cym+i*sp],[cxm+d,cym+i*sp]],cxm,cym,ang);
+        S.line(R,seg,{w:o.w===undefined?1:o.w,a:o.a,amp:o.amp===undefined?.8:o.amp,gap:o.gap});
+      }
+      cx.restore();
+    },
+    stipple(R,P,dens,o){
+      o=o||{};const [x0,y0,x1,y1]=bbox(P);
+      cx.save();path(P);cx.clip();cx.globalAlpha=o.a===undefined?.9:o.a;cx.fillStyle='#000';
+      const n=Math.round((x1-x0)*(y1-y0)*dens/1000);
+      for(let i=0;i<n;i++){
+        const r=rd(R,o.min===undefined?.7:o.min,o.max===undefined?2.2:o.max);
+        cx.beginPath();cx.arc(rd(R,x0,x1),rd(R,y0,y1),r,0,TAU);cx.fill();
+      }
+      cx.restore();
+    },
+    text(str,x,y,size,o){
+      o=o||{};
+      cx.save();cx.globalAlpha=o.a===undefined?1:o.a;
+      cx.fillStyle=o.tone===undefined?'#000':tone(o.tone);
+      cx.font=(o.weight||'700')+' '+size+'px '+(o.font||'Georgia, "Times New Roman", serif');
+      cx.textAlign=o.align||'center';cx.textBaseline=o.base||'middle';
+      if(o.rot){cx.translate(x,y);cx.rotate(o.rot);cx.fillText(str,0,0)}else cx.fillText(str,x,y);
+      cx.restore();
+    },
+    clip(P,fn){cx.save();path(P);cx.clip();fn();cx.restore()}
+  };
+  return S;
+}
+
+const INKS=[{name:'blue',rgb:'rgb(36,108,178)',angle:15,density:.93},{name:'pink',rgb:'rgb(255,84,170)',angle:75,density:.92},{name:'yellow',rgb:'rgb(255,222,56)',angle:0,density:.9}];
+const SEPS=INKS.map(i=>separation(i,i.angle));
+const S={blue:SEPS[0],pink:SEPS[1],yellow:SEPS[2],all:SEPS,W:W,H:H};
+
+const GRAIN=(function(){
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const c=cv.getContext('2d'),R=stream(SEED*991+7);
+  for(let i=0;i<W*H/240;i++){
+    const s=rd(R,.7,2);
+    c.fillStyle=ch(R,.5)?'rgba(255,255,255,'+rd(R,.10,.26).toFixed(3)+')':'rgba(40,30,22,'+rd(R,.04,.09).toFixed(3)+')';
+    c.fillRect(rd(R,0,W),rd(R,0,H),s,s);
+  }
+  for(let i=0;i<14;i++){
+    const mx=rd(R,0,W),my=rd(R,0,H),mr=rd(R,60,190);
+    c.fillStyle='rgba(40,30,22,0.028)';
+    for(let k=0;k<mr*2.4;k++){const t=rd(R,0,TAU),d=Math.sqrt(R())*mr;c.fillRect(mx+Math.cos(t)*d,my+Math.sin(t)*d*.75,rd(R,.9,2.2),rd(R,.9,2.2))}
+  }
+  return cv;
+})();
+
+const PLATES=[];
+function plate(name,meta,draw){
+  PLATES.push({name:name,about:(meta&&meta.about)||'',hold:Math.max(.4,(meta&&meta.hold)||1),draw:draw});
+}
+
+const pass = (S, p, a, b, fn) => { const y = H * sm(clamp((p - a) / (b - a), 0, 1)); S.pink.clip([[0, 0], [W, 0], [W, y], [0, y]], fn); };
+
+const knock = (ink, fn) => { const c = ink.ctx; c.save(); c.globalCompositeOperation = 'destination-out'; c.fillStyle = '#000'; fn(c); c.restore(); };
+
+const regTarget = (ink, R, cx, cy, g) => {
+  const N = 60, c = [];
+  for (let i = 0; i <= N; i++) { const a = -Math.PI / 2 + TAU * (i / N) * g; c.push([cx + Math.cos(a) * 70, cy + Math.sin(a) * 70]); }
+  ink.line(R, c, { w: 3.2, amp: 1.1, a: .95 });
+  const h = 110 * g;
+  ink.line(R, [[cx - h, cy], [cx + h, cy]], { w: 3.2, amp: 1.1, a: .95 });
+  ink.line(R, [[cx, cy - h], [cx, cy + h]], { w: 3.2, amp: 1.1, a: .95 });
+};
+
+const dpath = (t) => [450 + Math.sin(t * TAU) * 300 + Math.sin(t * TAU * 2) * 44, 470 + Math.sin(t * TAU * 2 + .7) * 205];
+
+const berryPoly = (R, cx, cy, r) => {
+  const pts = [], n = 22;
+  for (let i = 0; i < n; i++) {
+    const t = i / n * TAU, up = Math.max(0, Math.cos(t)), dn = Math.max(0, -Math.cos(t));
+    const j = 1 + rd(R, -.05, .05);
+    pts.push([cx + Math.sin(t) * r * .95 * (1 - .74 * dn * dn) * j, cy - Math.cos(t) * r * 1.1 * j + .2 * r * up * up]);
+  }
+  return loop(pts);
+};
+
+const trefoil = (R, cx, cy, r, a0) => [0, 1, 2].map(k => blob(R, cx + Math.cos(a0 + k * TAU / 3) * r * .92, cy + Math.sin(a0 + k * TAU / 3) * r * .92, r * .62, r * .5, .34));
+
+const spiral = (cx, cy, r) => {
+  const pts = [];
+  for (let i = 0; i <= 46; i++) { const t = i / 46; pts.push([cx + Math.cos(t * TAU * 2.4) * r * (1 - t * .86), cy + Math.sin(t * TAU * 2.4) * r * (1 - t * .86)]); }
+  return pts;
+};
+
+plate('marks', { about: 'a printer three-colour registration target on bare paper, the pink one slipped out of register', hold: 3 }, (S, R, p) => {
+  const g = .03 + .97 * sm(clamp(p / .3, 0, 1));
+  regTarget(S.blue, R, 450, 430, g);
+  regTarget(S.yellow, R, 450, 430, g);
+  S.blue.text('three drums. i count two.', 450, 790, 34, { a: .92 });
+  pass(S, p, .333, .667, () => { regTarget(S.pink, R, 457, 435, g); });
+});
+
+plate('lawn', { about: 'a ball lying in long grass on a bright lawn', hold: 4 }, (S, R, p) => {
+  S.yellow.rect(0, 0, W, 300, .18);
+  S.blue.rect(0, 300, W, H - 300, .5);
+  S.yellow.rect(0, 300, W, H - 300, .75);
+  S.yellow.disc(560, 575, 72, .8);
+  S.blue.disc(560, 575, 72, .28);
+  const seam = [];
+  for (let i = 0; i <= 16; i++) { const t = i / 16; seam.push([502 + t * 116, 575 - Math.sin(t * Math.PI) * 44]); }
+  S.blue.line(R, seam, { w: 2.8, a: .9, amp: .7 });
+  for (let i = 0; i < 120; i++) {
+    const x = rd(R, 24, W - 24), y = rd(R, 318, H - 14), h = rd(R, 26, 62), b = rd(R, -16, 16);
+    S.blue.line(R, curve([[x, y], [x + b * .4, y - h * .55], [x + b, y - h]]), { w: 2.4, a: .85, taper: 'out', amp: .7 });
+  }
+  S.blue.text('the ball is red, apparently', 450, 140, 34, { a: .9 });
+  pass(S, p, .25, .5, () => { S.pink.disc(560, 575, 72, .92); });
+});
+
+plate('signal', { about: 'a traffic light at night with only its top lamp lit', hold: 4 }, (S, R, p) => {
+  S.blue.flood(.82);
+  S.blue.rect(436, 600, 28, 300, .95);
+  S.yellow.rect(436, 600, 28, 300, .3);
+  S.blue.rect(385, 150, 130, 470, 1);
+  S.yellow.rect(385, 150, 130, 470, .35);
+  knock(S.blue, c => { c.beginPath(); c.arc(450, 232, 47, 0, TAU); c.fill(); });
+  const ys = [232, 385, 538];
+  for (let i = 0; i < 3; i++) S.blue.line(R, arc(450, ys[i] - 8, 56, 30, Math.PI, TAU), { w: 3, a: .55, amp: .8 });
+  S.yellow.disc(450, 232, 46, .95);
+  S.yellow.disc(450, 385, 46, .2);
+  S.yellow.disc(450, 538, 46, .2);
+  knock(S.blue, c => { c.font = '700 34px Georgia, "Times New Roman", serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('stop is the one on top', 450, 790); });
+  S.yellow.text('stop is the one on top', 450, 790, 34, { a: .95 });
+  pass(S, p, .25, .5, () => {
+    S.pink.disc(450, 232, 95, .3);
+    S.pink.disc(450, 232, 46, .92);
+  });
+});
+
+plate('dot', { about: 'a small dot travelling a long looping dotted path with a paw sliding in behind it', hold: 3 }, (S, R, p) => {
+  const slide = sm(clamp(p, 0, 1)), ox = lerp(300, 44, slide), oy = lerp(270, 34, slide);
+  S.blue.fill(blob(R, 716 + ox, 762 + oy, 94, 76, .12), .5);
+  for (let i = 0; i < 4; i++) {
+    const a = -2.54 + i * .44;
+    S.blue.fill(blob(R, 716 + ox + Math.cos(a) * 112, 762 + oy + Math.sin(a) * 100, 34, 29, .18), .55);
+  }
+  const N = 42, trail = [];
+  for (let i = 0; i < N; i++) trail.push(dpath((i / (N - 1)) * p));
+  for (let i = 0; i < N; i++) S.yellow.dot(R, trail[i][0], trail[i][1], 4.4, .85);
+  const head = dpath(p);
+  S.yellow.dot(R, head[0], head[1], 11, .95);
+  S.blue.text('i never needed its colour', 450, 120, 34, { a: .9 });
+  pass(S, p, .333, .667, () => {
+    for (let i = 0; i < N; i++) S.pink.dot(R, trail[i][0], trail[i][1], 4.4, .9);
+    S.pink.dot(R, head[0], head[1], 11, .95);
+  });
+});
+
+plate('maple', { about: 'an october maple in full leaf standing over a bare ground line', hold: 4 }, (S, R, p) => {
+  const g = .05 + .95 * sm(clamp(p / .35, 0, 1)), drop = sm(clamp((p - .4) / .6, 0, 1));
+  const leaves = [];
+  for (let i = 0; i < 70; i++) {
+    const a = rd(R, 0, TAU), rr = Math.sqrt(rd(R, 0, 1)) * 296, rx = rd(R, 20, 36), ry = rd(R, 20, 32);
+    leaves.push({ poly: blob(R, 450 + Math.cos(a) * rr, 380 + Math.sin(a) * rr * .78, rx, ry, .3), tone: .45 + hash(i, 3) * .5 });
+  }
+  for (const l of leaves) { S.yellow.fill(l.poly, .85); S.blue.fill(l.poly, .3); }
+  const fallen = [];
+  for (let i = 0; i < 6; i++) {
+    const fx = rd(R, 150, 760), fy = lerp(rd(R, 620, 700), rd(R, 772, 794), drop);
+    fallen.push({ poly: blob(R, fx, fy, rd(R, 20, 30), rd(R, 14, 22), .3), tone: .5 + hash(i, 9) * .45 });
+  }
+  for (const f of fallen) { S.yellow.fill(f.poly, .85); S.blue.fill(f.poly, .3); }
+  S.blue.line(R, [[70, 800], [830, 800]], { w: 3.4, a: .9, amp: 1.4 });
+  S.blue.text('they say october is loud', 450, 860, 34, { a: .92 });
+  pass(S, p, .25, .5, () => {
+    for (const l of leaves) S.pink.fill(l.poly, l.tone);
+    for (const f of fallen) S.pink.fill(f.poly, f.tone);
+  });
+  S.blue.line(R, curve([[452, 800], [444, 716], [453, 640], [446, 556 + (1 - g) * 120]]), { w: 7, a: .95, amp: 1 });
+  for (let i = 0; i < 7; i++) {
+    const y = rd(R, 480, 604), dir = i % 2 ? 1 : -1, len = rd(R, 110, 210) * g, lift = rd(R, 80, 170) * g;
+    S.blue.line(R, curve([[450, y], [450 + dir * len * .5, y - lift * .45], [450 + dir * len, y - lift]]), { w: 4.2, a: .9, taper: 'out', amp: 1.1 });
+  }
+});
+
+plate('punnet', { about: 'a strawberry bed seen from above with a woven punnet of picked berries at one corner', hold: 5 }, (S, R, p) => {
+  for (let i = 0; i < 10; i++) {
+    const lobes = trefoil(R, rd(R, 90, 820), rd(R, 205, 540), rd(R, 54, 78), rd(R, 0, TAU));
+    for (const q of lobes) { S.blue.fill(q, .55); S.yellow.fill(q, .7); }
+  }
+  const RIPE = [0, 2, 3, 6, 8, 10, 12, 14, 16], bed = [];
+  for (let i = 0; i < 17; i++) {
+    let bx = rd(R, 90, 820), by = rd(R, 120, 790), r = rd(R, 26, 40);
+    if (bx > 480 && by > 540) by -= 330;
+    const poly = berryPoly(R, bx, by, r);
+    const seeds = [];
+    for (let k = 0; k < 5; k++) seeds.push([bx + rd(R, -.5, .5) * r, by + rd(R, -.55, .45) * r * 1.05]);
+    bed.push({ poly, seeds, ripe: RIPE.indexOf(i) >= 0 });
+  }
+  for (const b of bed) { S.yellow.fill(b.poly, .55); for (const s of b.seeds) S.yellow.dot(R, s[0], s[1], 2.6, 1); }
+  const box = [[520, 574], [840, 574], [840, 838], [520, 838]];
+  S.blue.hatch(R, box, 20, .34, { w: 2.2, a: .75 });
+  S.blue.hatch(R, box, 20, -.34, { w: 2.2, a: .75 });
+  S.blue.line(R, loop([[520, 574], [840, 574], [840, 838], [520, 838]]), { w: 4, a: .95, amp: 1.2 });
+  const held = [];
+  for (let i = 0; i < 5; i++) {
+    const hx = 566 + (i % 3) * 102, hy = i < 3 ? 650 : 760, r = 34;
+    const poly = berryPoly(R, hx, hy, r), seeds = [];
+    for (let k = 0; k < 5; k++) seeds.push([hx + rd(R, -.5, .5) * r, hy + rd(R, -.55, .45) * r * 1.05]);
+    held.push({ poly, seeds });
+  }
+  for (const b of held) { S.yellow.fill(b.poly, .55); for (const s of b.seeds) S.yellow.dot(R, s[0], s[1], 2.6, 1); }
+  S.blue.text('they pick without sniffing', 450, 80, 34, { a: .92 });
+  pass(S, p, .2, .6, () => {
+    for (const b of bed) if (b.ripe) S.pink.fill(b.poly, .9);
+    for (const b of held) S.pink.fill(b.poly, .9);
+  });
+});
+
+plate('dusk', { about: 'a rose bush against a garden wall as the light goes out of it', hold: 4 }, (S, R, p) => {
+  const d = sm(clamp((p - .25) / .75, 0, 1));
+  S.yellow.ramp([[0, 0], [W, 0], [W, 384], [0, 384]], .5 * (1 - .6 * d), .26 * (1 - .6 * d), 'y', 8);
+  S.blue.rect(0, 384, W, H - 384, .25);
+  for (let i = 0; i < 9; i++) S.blue.line(R, [[0, 438 + i * 52], [W, 438 + i * 52]], { w: 1.2, a: .4, amp: .9 });
+  S.blue.line(R, [[0, 386], [W, 386]], { w: 4, a: .9, amp: 1.6 });
+  for (let i = 0; i < 46; i++) {
+    const a = rd(R, Math.PI * 1.04, Math.PI * 1.96), rr = Math.sqrt(rd(R, .12, 1));
+    const q = blob(R, 450 + Math.cos(a) * rr * 330, 905 + Math.sin(a) * rr * 500, rd(R, 24, 40), rd(R, 18, 30), .32);
+    S.blue.fill(q, .55); S.yellow.fill(q, .65);
+  }
+  const roses = [[300, 520], [452, 462], [604, 522], [222, 652], [376, 606], [528, 596], [682, 650], [318, 760], [586, 742]];
+  for (const [rx, ry] of roses) {
+    S.pink.disc(rx, ry, 31, .9 * (1 - d));
+    S.yellow.disc(rx, ry, 31, lerp(.6, .15, d));
+    S.blue.line(R, spiral(rx, ry, 29), { w: 2.4, a: .9, amp: .6 });
+  }
+  S.blue.flood(.7 * d);
+  knock(S.blue, c => { c.font = '700 34px Georgia, "Times New Roman", serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('the roses go out first', 450, 190); });
+  S.blue.text('the roses go out first', 450, 190, 34, { a: .95 * (1 - sm(clamp((d - .4) / .12, 0, 1))) });
+});
+
+plate('portrait', { about: 'bare paper with a thumbtack, and a sitting cat printed on the pink drum alone', hold: 4 }, (S, R, p) => {
+  S.blue.disc(450, 150, 9, .9);
+  S.blue.dot(R, 450, 150, 5, .8);
+  const body = [];
+  for (let i = 0; i <= 44; i++) { const t = i / 44 * TAU, k = (1 - Math.cos(t)) / 2; body.push([450 + Math.sin(t) * (70 + 62 * k), 562 - Math.cos(t) * 135]); }
+  const head = ring(450, 345, 78);
+  const earL = loop([[386, 300], [374, 230], [432, 270]]);
+  const earR = loop([[514, 300], [526, 230], [468, 270]]);
+  const pawL = arc(412, 690, 42, 24, 0, TAU);
+  const pawR = arc(488, 690, 42, 24, 0, TAU);
+  const tail = curve([[560, 640], [646, 690], [620, 740], [470, 752], [356, 726]]);
+  const whiskers = [-1, 1].flatMap(s => [-.12, 0, .12].map(a => [[450 + s * 30, 372 + a * 40], [450 + s * 112, 362 + a * 150]]));
+  pass(S, p, .25, .5, () => {
+    for (const q of [body, head, earL, earR, pawL, pawR]) S.pink.fill(q, .35);
+    S.pink.line(R, body, { w: 5, a: .95, amp: 1.1 });
+    S.pink.line(R, head, { w: 5, a: .95, amp: 1 });
+    S.pink.line(R, earL, { w: 5, a: .95, amp: 1 });
+    S.pink.line(R, earR, { w: 5, a: .95, amp: 1 });
+    S.pink.line(R, pawL, { w: 5, a: .9, amp: .8 });
+    S.pink.line(R, pawR, { w: 5, a: .9, amp: .8 });
+    S.pink.line(R, tail, { w: 5, a: .95, amp: 1.2, taper: 'out' });
+    for (const wk of whiskers) S.pink.line(R, wk, { w: 2, a: .85, amp: .6, taper: 'out' });
+    S.pink.dot(R, 422, 336, 9, .95);
+    S.pink.dot(R, 478, 336, 9, .95);
+    S.pink.fill(loop([[441, 362], [459, 362], [450, 373]], 1), 1);
+    S.pink.line(R, curve([[430, 384], [440, 392], [450, 384], [460, 392], [470, 384]]), { w: 2.4, a: .9, amp: .4 });
+    S.pink.text('good cat', 450, 806, 40, { a: .95 });
+  });
+});
+
+if(!PLATES.length)plate('blank',{about:'nothing was registered'},(S,R)=>{S.blue.flood(.1)});
+
+const TOTAL=PLATES.reduce((a,p)=>a+p.hold,0);
+const SPANS=(function(){const s=[];let acc=0;for(const p of PLATES){const a=acc/TOTAL;acc+=p.hold;s.push([a,acc/TOTAL])}return s})();
+
+function slipOf(i,u,since){
+  const R=stream(SEED*77+i*13+3);
+  const a=rd(R,0,TAU),amp=rd(R,1.1,3.0),f=rd(R,.7,1.6);
+  const slam=Math.exp(-since*9)*rd(R,2.2,5.2);
+  return [Math.cos(a+u*TAU*f)*amp+Math.cos(a*3)*slam,Math.sin(a*1.7+u*TAU*f)*amp+Math.sin(a*3)*slam];
+}
+
+function drawFrame(u){
+  let idx=0;
+  for(let i=0;i<SPANS.length;i++){if(u>=SPANS[i][0]&&u<SPANS[i][1]){idx=i;break}}
+  const sp=SPANS[idx],p=clamp((u-sp[0])/Math.max(1e-6,sp[1]-sp[0]),0,1);
+  for(const s of SEPS){s.ctx.setTransform(1,0,0,1,0,0);s.ctx.globalAlpha=1;s.ctx.globalCompositeOperation='source-over';s.ctx.clearRect(0,0,W,H)}
+  PLATES[idx].draw(S,stream(SEED*1013+idx*29+1),p,{index:idx,count:PLATES.length,u:u});
+  for(let i=0;i<SEPS.length;i++){
+    const c=SEPS[i].ctx;c.globalCompositeOperation='source-in';c.globalAlpha=1;c.fillStyle=INKS[i].rgb;c.fillRect(0,0,W,H);c.globalCompositeOperation='source-over';
+  }
+  out.setTransform(1,0,0,1,0,0);out.globalCompositeOperation='source-over';out.globalAlpha=1;
+  out.fillStyle=PAPER;out.fillRect(0,0,W,H);
+  out.globalCompositeOperation='multiply';
+  for(let i=0;i<SEPS.length;i++){const d=slipOf(i,u,p);out.globalAlpha=INKS[i].density;out.drawImage(SEPS[i].canvas,d[0],d[1])}
+  out.globalCompositeOperation='source-over';out.globalAlpha=.34;out.drawImage(GRAIN,0,0);
+  out.globalAlpha=1;
+}
+
+window.renderFrame=function(t){
+  const u=(((t%DUR)+DUR)%DUR)/DUR;
+  drawFrame(u);
+  return canvas.toDataURL('image/png');
+};
+window.__riso={plates:PLATES.map(p=>({name:p.name,about:p.about,hold:p.hold})),seed:SEED,duration:DUR};
+window.ready=true;
+
+
+
+
+document.body.appendChild(canvas);
+let startTime = Date.now();
+function animate() {
+  const time = (Date.now() - startTime) / 1000;
+  const loopDuration = (typeof duration === 'number' && duration > 0) ? duration : 60;
+  window.renderFrame(time % loopDuration);
+  requestAnimationFrame(animate);
+}
+animate();
+
+window.audioDuration = 60;
+
+window.ready = true;
+  </script>
+<script type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 124\\n// DURATION: 60\\n// FORM: A 0-2 (registration target) | B 3-10 (lawn ball 3-6, traffic signal 7-10) | C 11-17 (travelling dot 11-13, maple 14-17) | D 18-22 (strawberry punnet) | E 23-26 (dusk, no pass) | F 27-30 (pink-only cat portrait)\\n// TONAL CENTER: F Ionian (F major)\\n// MOTIF: F5 A5 C6 Bb5 A5 — beat 1 silent, eighths on 2 and 2.5 (F5 A5), eighth on 3 (C6), eighth on 3.5 (Bb5), quarter on 4 (A5) decaying before the next downbeat\\n// HARMONIC PLAN: A F major (root+fifth, no third until the bell) | B Bb major 3-6 then G minor 7 7-10 | C C major 11-13 then D minor add9 14-17 | D Bb major 9 18-22 | E A minor 7 23-26, darkening not changing | F F major 27-30, open over an F pedal, closing to bare root-and-third\\n// PHRASE RULE: dry quarter-note press thump on all four beats of every cycle (accented on each sheet downbeat, lighter 27-30) with a near-silent high paper tick on all four off-beats; on each sheet downbeat the bass steps to the new root by the smallest interval and the arpeggio restarts on that root in the register it just left, while the bell stays out until that sheet's pass downbeat (1, 4, 8, 12, 15, 19, 28) and in the dusk sheet is present from 23 and erodes to nothing\\n\\nsamples('https://strudel.b-cdn.net/tidal-drum-machines.json')\\n\\n// ---- press: felt-covered thump, four to the bar, 31 cycles, lighter in 27-30; accents and level in one gain pattern; a low-passed triangle on the tonic (the RolandTR707 bd sample rendered silent offline)\\n$: note(\\\"f2*4\\\")\\n  .sound(\\\"triangle\\\")\\n  .attack(0.001)\\n  .decay(0.09)\\n  .sustain(0)\\n  .release(0.05)\\n  .lpf(280)\\n  .gain(\\\"\u003c[0.55 0.407 0.44 0.407] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.55 0.407 0.44 0.407] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.55 0.407 0.44 0.407] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.55 0.407 0.44 0.407] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.55 0.407 0.44 0.407] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.55 0.407 0.44 0.407] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.55 0.407 0.44 0.407] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.473 0.396 0.429 0.396] [0.55 0.275 0.297 0.275] [0.319 0.264 0.286 0.264] [0.319 0.264 0.286 0.264] [0.308 0.253 0.275 0.253]>\\\")\\n  .pan(0.5)\\n\\n// ---- blue drum: one round bass root per sheet, never moving inside a sheet\\n$: note(\\\"\u003cf1 f1 f1 bb1 bb1 bb1 bb1 g1 g1 g1 g1 c2 c2 c2 d2 d2 d2 d2 bb1 bb1 bb1 bb1 bb1 a1 a1 a1 a1 f1 f1 f1 [f1 ~]>\\\")\\n  .sound(\\\"sine\\\")\\n  .attack(0.09)\\n  .decay(0.3)\\n  .sustain(0.72)\\n  .release(0.22)\\n  .lpf(360)\\n  .gain(0.44)\\n  .pan(0.5)\\n\\n// ---- yellow drum: ascending plucked eighth arpeggio per sheet; off the press for 27-30\\n$: note(\\\"\u003c[f3 a3 c4 f4 a4 c4 a3 f3] [f3 a3 c4 f4 a4 c4 a3 f3] [f3 a3 c4 f4 a4 c4 a3 f3] [bb3 d4 f4 bb4 d4 bb3 f3 d4] [bb3 d4 f4 bb4 d4 bb3 f3 d4] [bb3 d4 f4 bb4 d4 bb3 f3 d4] [bb3 d4 f4 bb4 d4 bb3 f3 d4] [g3 bb3 d4 f4 bb4 f4 d4 bb3] [g3 bb3 d4 f4 bb4 f4 d4 bb3] [g3 bb3 d4 f4 bb4 f4 d4 bb3] [g3 bb3 d4 f4 bb4 f4 d4 bb3] [c3 e3 g3 c4 e4 g4 e4 c4] [c3 e3 g3 c4 e4 g4 e4 c4] [c3 e3 g3 c4 e4 g4 e4 c4] [d3 f3 a3 d4 e4 a4 f4 d4] [d3 f3 a3 d4 e4 a4 f4 d4] [d3 f3 a3 d4 e4 a4 f4 d4] [d3 f3 a3 d4 e4 a4 f4 d4] [bb3 d4 f4 a4 c5 a4 f4 d4] [bb3 d4 f4 a4 c5 a4 f4 d4] [bb3 d4 f4 a4 c5 a4 f4 d4] [bb3 d4 f4 a4 c5 a4 f4 d4] [bb3 d4 f4 a4 c5 a4 f4 d4] [a3 c4 e4 g4 e4 c4 a3 c4] [a3 c4 e4 g4 e4 c4 a3 c4] [a3 c4 e4 g4 e4 c4 a3 c4] [a3 c4 e4 g4 e4 c4 a3 c4] ~ ~ ~ ~>\\\")\\n  .sound(\\\"triangle\\\")\\n  .attack(0.002)\\n  .decay(0.16)\\n  .sustain(0.02)\\n  .release(0.1)\\n  .lpf(3200)\\n  .hpf(140)\\n  .gain(0.3)\\n  .pan(0.42)\\n\\n// ---- pink drum: the bell the cat cannot see — always late, in on each pass downbeat; silent until the maple pass at 15; one gain pattern carries the dusk fade\\n$: note(\\\"\u003c~ [~ f5 a5 ~ c6 bb5 a5 ~] [~ f5 a5 ~ c6 bb5 a5 ~] ~ [~ bb5 d6 ~ f6 eb6 d6 ~] [~ bb5 d6 ~ f6 eb6 d6 ~] [~ bb5 d6 ~ f6 eb6 d6 ~] ~ [~ bb5 d6 ~ f6 eb6 d6 ~] [~ bb5 d6 ~ f6 eb6 d6 ~] [~ bb5 d6 ~ f6 eb6 d6 ~] ~ [~ c6 e6 ~ g6 ~ ~ ~] [~ c6 e6 ~ g6 ~ ~ ~] ~ [~ d6 a5 ~ f5 g5 [a5 a6] ~] [~ d6 a5 ~ f5 g5 a5 ~] [~ d6 a5 ~ f5 g5 [a5 a6] ~] ~ [~ ~ bb5 ~ d6 ~ f6 ~] [~ ~ a6 ~ ~ ~ ~ ~] [~ bb5 d6 ~ f6 eb6 d6 ~] [~ bb5 d6 ~ c6 eb6 d6 ~] [~ a5 c6 ~ e6 d6 c6 ~] [~ a5 c6 ~ e6 d6 ~ ~] [~ a5 c6 ~ ~ ~ ~ ~] [~ a5 ~ ~ ~ ~ ~ ~] ~ [~ f5 a5 ~ c6 bb5 a5 ~] [~ f5 a5 ~ c6 bb5 a5 ~] [~ f5 a5 ~ [c6 bb5] [a5 ~] ~ ~]>\\\")\\n  .sound(\\\"sine\\\")\\n  .attack(0.001)\\n  .decay(0.42)\\n  .sustain(0.04)\\n  .release(0.3)\\n  .gain(\\\"\u003c0 0.288 0.27 0 0.288 0.27 0.27 0 0.288 0.27 0.27 0 0.288 0.27 0 0.288 0.27 0.27 0 0.27 0.27 0.288 0.27 0.27 0.198 0.117 0.045 0 0.306 0.288 0.27>\\\")\\n  .room(0.22)\\n  .roomsize(1.4)\\n  .pan(0.58)\\n\\n// ---- paper: the sheet in the rollers, a tick on every off-beat, dead constant\\n$: sound(\\\"~ hh ~ hh ~ hh ~ hh\\\")\\n  .bank(\\\"RolandTR606\\\")\\n  .hpf(4200)\\n  .decay(0.022)\\n  .sustain(0)\\n  .gain(0.06)\\n  .pan(0.5)\",\"bpm\":124,\"durationSec\":60,\"renderDurationSec\":63,\"cps\":0.5166666666666667,\"cycles\":31.000000000000004,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+</body>
+</html>

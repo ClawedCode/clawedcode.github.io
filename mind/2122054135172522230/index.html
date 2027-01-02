@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+  </style>
+    <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+</head>
+<body>
+    <div id="audio-controls">
+      <button id="audio-toggle" disabled title="Loading Strudel…">⏳ Loading…</button>
+    </div>
+  <script>
+// Error bootstrap in its OWN script block: a parse error in a later <script>
+// fires window 'error' with the line number, so it gets captured instead of
+// silently preventing everything (including this listener) from running.
+window._errors = [];
+window.addEventListener('error', (e) => {
+  window._errors.push(e.message + ' at ' + (e.filename || 'inline') + ':' + e.lineno);
+  console.error(e.message, e.filename, e.lineno);
+});
+  </script>
+  <script>
+const canvas = document.createElement('canvas');
+canvas.width = 800;
+canvas.height = 800;
+const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+
+if (!gl) {
+  console.error('WebGL not supported');
+  window.ready = false;
+} else {
+  const vertexShaderSource = `
+    attribute vec2 a_position;
+    void main() {
+      gl_Position = vec4(a_position, 0.0, 1.0);
+    }
+  `;
+
+  const fragmentShaderSource = "precision highp float;\nuniform vec2 iResolution;\nuniform float iTime;\nconst float DURATION = 60.0;\n\n// CLEARANCE. ClawedCode walks one night route head-on toward the viewer: 96 BPM, 24 bars of 2.5 s.\n// A cat's whiskers span exactly the width it can pass. At every doorway they measure first:\n// a fence with a missing picket (room to spare), a cat flap (exact, the tips bend on the rim), a brass\n// mail slot (the whiskers fit, so the body pours through flat), and then the edges of the viewer's own\n// screen, where the whiskers bend against the glass, the nose prints it and the breath fogs it.\n\nconst float SLOT_Y = -0.03;\n\nfloat sat(float x) { return clamp(x, 0.0, 1.0); }\nfloat easeOut(float x) { x = sat(x); return 1.0 - (1.0 - x) * (1.0 - x); }\nfloat easeIO(float x) { x = sat(x); return x * x * (3.0 - 2.0 * x); }\nfloat relBar(float b, float start) { return mod(b - start + 12.0, 24.0) - 12.0; }\nfloat window(float b, float a, float c, float soft) { return smoothstep(a - soft, a + soft, b) * (1.0 - smoothstep(c - soft, c + soft, b)); }\nmat2 rot(float a) { float c = cos(a); float s = sin(a); return mat2(c, s, -s, c); }\n\nfloat hash(vec2 p) {\n  p = fract(p * vec2(123.34, 456.21));\n  p += dot(p, p + 45.32);\n  return fract(p.x * p.y);\n}\nfloat vnoise(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  vec2 u = f * f * (3.0 - 2.0 * f);\n  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);\n}\n\nfloat smin(float a, float b, float k) {\n  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);\n  return mix(b, a, h) - k * h * (1.0 - h);\n}\nfloat sdEll(vec2 p, vec2 r) {\n  float k0 = length(p / r);\n  float k1 = max(length(p / (r * r)), 1e-5);\n  return k0 * (k0 - 1.0) / k1;\n}\nfloat sdBox(vec2 p, vec2 b, float r) {\n  vec2 q = abs(p) - b + r;\n  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n}\nfloat sdSeg(vec2 p, vec2 a, vec2 b) {\n  vec2 pa = p - a;\n  vec2 ba = b - a;\n  float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);\n  return length(pa - ba * h);\n}\nfloat sdTri(vec2 p, vec2 p0, vec2 p1, vec2 p2) {\n  vec2 e0 = p1 - p0;\n  vec2 e1 = p2 - p1;\n  vec2 e2 = p0 - p2;\n  vec2 v0 = p - p0;\n  vec2 v1 = p - p1;\n  vec2 v2 = p - p2;\n  vec2 pq0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);\n  vec2 pq1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);\n  vec2 pq2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);\n  float s = sign(e0.x * e2.y - e0.y * e2.x);\n  vec2 d = min(min(vec2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)),\n                   vec2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))),\n                   vec2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));\n  return -sqrt(d.x) * sign(d.y);\n}\n// distance to a quadratic Bezier and the curve parameter of the nearest point\nvec2 sdBezier(vec2 pos, vec2 A, vec2 B, vec2 C) {\n  vec2 a = B - A;\n  vec2 b = A - 2.0 * B + C;\n  vec2 c = a * 2.0;\n  vec2 d = A - pos;\n  float kk = 1.0 / dot(b, b);\n  float kx = kk * dot(a, b);\n  float ky = kk * (2.0 * dot(a, a) + dot(d, b)) / 3.0;\n  float kz = kk * dot(d, a);\n  float p = ky - kx * kx;\n  float p3 = p * p * p;\n  float q = kx * (2.0 * kx * kx - 3.0 * ky) + kz;\n  float h = q * q + 4.0 * p3;\n  float res = 0.0;\n  float tt = 0.0;\n  if (h >= 0.0) {\n    h = sqrt(h);\n    vec2 x = (vec2(h, -h) - q) / 2.0;\n    vec2 uv = sign(x) * pow(abs(x), vec2(1.0 / 3.0));\n    float t = clamp(uv.x + uv.y - kx, 0.0, 1.0);\n    vec2 qq = d + (c + b * t) * t;\n    res = dot(qq, qq);\n    tt = t;\n  } else {\n    float z = sqrt(-p);\n    float v = acos(clamp(q / (p * z * 2.0), -1.0, 1.0)) / 3.0;\n    float m = cos(v);\n    float n = sin(v) * 1.732050808;\n    vec3 t = clamp(vec3(m + m, -n - m, n - m) * z - kx, 0.0, 1.0);\n    vec2 qx = d + (c + b * t.x) * t.x;\n    vec2 qy = d + (c + b * t.y) * t.y;\n    float dx = dot(qx, qx);\n    float dy = dot(qy, qy);\n    if (dx \u003c dy) { res = dx; tt = t.x; } else { res = dy; tt = t.y; }\n  }\n  return vec2(sqrt(res), tt);\n}\n\n// ---------------------------------------------------------------- the route clock\n// A doorway's depth z relative to the cat's face plane (z = 1: the whisker tips are in the doorway):\n// it slides in from the camera side (0.55 -> 1), holds while the whiskers measure, passes behind the\n// cat (1 -> 1.5) and recedes into the dark (1.5 -> 3.4) as it fades.\nvec2 wallClock(float r, float app, float hold, float pass, float fade) {\n  float z = 0.55;\n  float a = 0.0;\n  if (r >= 0.0) {\n    z = mix(0.55, 1.0, easeOut(r / app));\n    a = smoothstep(0.0, 0.18 * app, r);\n    float r2 = r - app - hold;\n    if (r2 > 0.0) {\n      z = mix(1.0, 1.5, easeIO(r2 / pass));\n      float r3 = r2 - pass;\n      if (r3 > 0.0) {\n        z = 1.5 + 1.9 * sat(r3 / fade);\n        a *= 1.0 - smoothstep(0.0, fade, r3);\n      }\n    }\n  }\n  return vec2(z, a);\n}\n\n// ---------------------------------------------------------------- the cat (cat space: face centre at 0)\nfloat catHead(vec2 q) {\n  float skull = sdEll(q - vec2(0.0, 0.005), vec2(0.158, 0.132));\n  float cheeks = sdEll(q - vec2(0.0, -0.05), vec2(0.182, 0.098));\n  float d = smin(skull, cheeks, 0.05);\n  float ang = atan(q.y, q.x);\n  d += 0.0045 * sin(ang * 22.0) * smoothstep(0.02, -0.08, q.y);\n  return d;\n}\nfloat gEar = 0.0;   // ear swivel, set once per pixel in main: positive tips both ears outward\nvec2 earSpace(vec2 q) {\n  vec2 pivot = vec2(0.11, 0.075);\n  return pivot + rot(gEar) * (vec2(abs(q.x), q.y) - pivot);\n}\nfloat catEars(vec2 q) {\n  vec2 e = earSpace(q);\n  return sdTri(e, vec2(0.050, 0.112), vec2(0.170, 0.040), vec2(0.146, 0.262)) - 0.012;\n}\nfloat catBody(vec2 q) {\n  float d = smin(catHead(q), catEars(q), 0.025);\n  float chest = sdEll(q - vec2(0.0, -0.37), vec2(0.235, 0.29));\n  return smin(d, chest, 0.06);\n}\n// how far behind the whisker plane each part of the cat sits (muzzle 0, ears and chest deeper)\nfloat catDepth(vec2 q) {\n  return clamp((length(q * vec2(1.0, 0.85)) - 0.10) * 0.9, 0.0, 0.6);\n}\n\nvec4 catColor(vec2 q, float pxq, float blink, float pupilW, vec2 gaze) {\n  float d = catBody(q);\n  float cov = 1.0 - smoothstep(-pxq, pxq, d);\n  if (cov \u003c= 0.0) return vec4(0.0);\n  vec2 e = vec2(0.004, 0.0);\n  vec2 n = normalize(vec2(catBody(q + e.xy) - catBody(q - e.xy), catBody(q + e.yx) - catBody(q - e.yx)) + vec2(1e-6));\n  float edge = smoothstep(-0.05, 0.0, d);\n  vec3 N = normalize(vec3(n * edge * 1.3, 1.0 - edge * 0.85));\n  vec3 L = normalize(vec3(-0.55, 0.75, 0.55));\n  // domed skull so the black head keeps its volume\n  vec2 hn = (q - vec2(0.0, -0.01)) / vec2(0.19, 0.16);\n  float hz = sqrt(max(0.0, 1.0 - dot(hn, hn)));\n  vec3 HN = normalize(vec3(hn * 0.9, hz + 0.05));\n  float dome = max(dot(HN, L), 0.0) * step(0.001, hz);\n  float sheen = pow(max(dot(reflect(-L, N), vec3(0.0, 0.0, 1.0)), 0.0), 6.0);\n  float strands = vnoise(rot(0.35 * q.x) * q * vec2(140.0, 26.0));\n  vec3 col = vec3(0.050, 0.047, 0.066) * (0.82 + 0.36 * strands);\n  col += vec3(0.11, 0.115, 0.17) * dome * dome;\n  col += vec3(0.22, 0.24, 0.36) * sheen * 0.45;\n  col += vec3(0.46, 0.52, 0.80) * pow(edge, 3.0) * max(dot(n, normalize(vec2(-0.55, 0.8))), 0.0) * 0.9;\n  col += vec3(0.30, 0.18, 0.12) * pow(edge, 4.0) * max(dot(n, normalize(vec2(0.6, -0.8))), 0.0) * 0.3;\n\n  // inner ears\n  vec2 ea = earSpace(q);\n  float inner = sdTri(ea, vec2(0.074, 0.116), vec2(0.152, 0.068), vec2(0.140, 0.226)) - 0.004;\n  float innerM = 1.0 - smoothstep(-pxq, pxq, inner);\n  vec3 innerCol = vec3(0.21, 0.105, 0.135) * (0.7 + 0.5 * smoothstep(0.04, 0.0, -inner)) * (0.8 + 0.4 * vnoise(ea * vec2(30.0, 160.0)));\n  col = mix(col, innerCol, innerM * 0.9);\n\n  // muzzle: two whisker pads with follicle dots, and a chin\n  vec2 mq = vec2(abs(q.x), q.y);\n  float pads = min(sdEll(mq - vec2(0.022, -0.064), vec2(0.031, 0.022)), sdEll(q - vec2(0.0, -0.096), vec2(0.028, 0.016)));\n  float padM = 1.0 - smoothstep(-0.006, 0.004, pads);\n  col = mix(col, vec3(0.085, 0.082, 0.10), padM * 0.85);\n  float follicles = 1.0 - smoothstep(0.0012, 0.0025, length(mod(mq - vec2(0.012, -0.072), vec2(0.009)) - vec2(0.0045)));\n  col -= vec3(0.03) * follicles * padM;\n\n  // eyes: tilted almonds, chartreuse irises, slit pupils that open wide at the glass\n  for (int i = 0; i \u003c 2; i++) {\n    float sgn = float(i) * 2.0 - 1.0;\n    vec2 ep = rot(-sgn * 0.16) * (q - vec2(sgn * 0.066, 0.024));\n    float dEye = max(length(ep - vec2(0.0, -0.0148)) - 0.0408, length(ep - vec2(0.0, 0.0148)) - 0.0408);\n    float lidTop = mix(0.030, -0.027, blink);\n    float open = (1.0 - smoothstep(-pxq, pxq, dEye)) * (1.0 - smoothstep(lidTop - pxq, lidTop + pxq, ep.y));\n    float r = length(ep / vec2(0.038, 0.026));\n    float fib = 0.07 * sin(atan(ep.y, ep.x) * 26.0);\n    vec3 iris = mix(vec3(0.86, 0.92, 0.40), vec3(0.36, 0.48, 0.10), sat(smoothstep(0.15, 1.0, r) + fib));\n    iris *= 1.0 - 0.45 * smoothstep(0.0, 0.03, ep.y - lidTop + 0.03);\n    float dPupil = sdEll(ep - gaze, vec2(pupilW, 0.0245));\n    iris = mix(iris, vec3(0.012, 0.014, 0.012), 1.0 - smoothstep(-pxq, pxq, dPupil));\n    iris += vec3(1.0, 0.98, 0.9) * (1.0 - smoothstep(0.004, 0.0055, length(ep - gaze * 0.6 - vec2(-0.012, 0.011))));\n    iris += vec3(0.5, 0.55, 0.45) * (1.0 - smoothstep(0.0018, 0.0028, length(ep - gaze * 0.6 - vec2(0.012, -0.009))));\n    col += vec3(0.22, 0.27, 0.05) * exp(-max(dEye, 0.0) / 0.006) * 0.35 * (1.0 - blink) * step(0.0, dEye);\n    col = mix(col, iris, open);\n    float lash = (1.0 - smoothstep(0.0025, 0.0055, abs(ep.y - lidTop))) * (1.0 - smoothstep(-0.002, 0.003, dEye)) * smoothstep(0.2, 0.6, blink);\n    col = mix(col, vec3(0.36, 0.40, 0.30), lash * 0.9);\n  }\n\n  // nose and mouth\n  float dNose = sdTri(q, vec2(-0.0175, -0.031), vec2(0.0175, -0.031), vec2(0.0, -0.051)) - 0.005;\n  vec3 noseCol = mix(vec3(0.13, 0.085, 0.10), vec3(0.34, 0.27, 0.32), smoothstep(-0.038, -0.028, q.y) * 0.8);\n  col = mix(col, noseCol, 1.0 - smoothstep(-pxq, pxq, dNose));\n  float mouth = min(sdSeg(q, vec2(0.0, -0.055), vec2(0.0, -0.067)), sdBezier(mq, vec2(0.0, -0.067), vec2(0.008, -0.077), vec2(0.024, -0.071)).x);\n  col = mix(col, vec3(0.012, 0.012, 0.016), 1.0 - smoothstep(0.0012, 0.0012 + pxq, mouth));\n  return vec4(col, cov);\n}\n\n// one whisker, drawn in mirrored cat space (it always grows toward +x); edgeX is the nearest edge the\n// tip can meet. When the tip would cross it the tip is held on that edge and the shaft bows.\nvoid whisker(vec2 q, vec2 root, float ang, float len, float edgeX, float vib, float ph, float pxq,\n             inout float core, inout float glow, inout float spark) {\n  vec2 dir = vec2(cos(ang), sin(ang));\n  vec2 perp = vec2(-dir.y, dir.x);\n  vec2 tip = root + dir * len;\n  float over = max(tip.x - edgeX, 0.0);\n  tip = vec2(min(tip.x, edgeX), tip.y - over * 0.9);\n  vec2 ctrl = mix(root, tip, 0.5) - perp * (0.016 + over * 1.6) + perp * vib * sin(ph);\n  vec2 bz = sdBezier(q, root, ctrl, tip);\n  float w = mix(0.0031, 0.0008, bz.y);\n  core = max(core, 1.0 - smoothstep(w - pxq * 0.5, w + pxq, bz.x));\n  glow += exp(-bz.x / 0.0075) * (1.0 - 0.55 * bz.y);\n  spark += exp(-length(q - tip) / 0.006) * sat(over * 90.0);\n}\n\n// ---------------------------------------------------------------- doorways (wall space: face-plane units)\nvec3 railColor(vec2 w) {\n  return vec3(0.20, 0.21, 0.27) * (0.8 + 0.3 * vnoise(vec2(w.x * 12.0, w.y * 90.0)));\n}\nvec4 fenceWall(vec2 w, vec2 wb, float pxw) {\n  // a fence with one picket missing: the gap runs |x| \u003c 0.38, pickets 0.16 wide on 0.04 seams with\n  // pointed tops and nail heads, a top rail above the ears and a bottom rail below the frame\n  float ax = abs(w.x);\n  float rail = min(abs(w.y - 0.33), abs(w.y + 0.53));\n  float railM = 1.0 - smoothstep(0.03 - pxw, 0.03 + pxw, rail);\n  vec3 col = railColor(w);\n  float cov = railM;\n  if (ax >= 0.38) {\n    float k = floor((ax - 0.38) / 0.20);\n    float lx = ax - 0.38 - k * 0.20;\n    float inP = smoothstep(-pxw, pxw, lx) * (1.0 - smoothstep(0.16 - pxw, 0.16 + pxw, lx));\n    float top = 0.43 - abs(lx - 0.08) * 0.85;\n    float pick = inP * (1.0 - smoothstep(top - pxw, top + pxw, w.y));\n    float grain = vnoise(vec2(w.x * 70.0 + k * 13.0, w.y * 5.0)) * 0.6 + vnoise(vec2(w.x * 260.0, w.y * 14.0)) * 0.4;\n    vec3 wood = mix(vec3(0.30, 0.33, 0.40), vec3(0.52, 0.56, 0.63), grain);\n    wood *= 0.78 + 0.32 * smoothstep(0.0, 0.04, lx) * smoothstep(0.16, 0.11, lx) + 0.14 * (1.0 - smoothstep(0.0, 0.025, abs(lx - 0.03)));\n    float nail = min(length(vec2(lx - 0.08, w.y - 0.33)), length(vec2(lx - 0.08, w.y + 0.53)));\n    wood *= 1.0 - 0.7 * (1.0 - smoothstep(0.006, 0.011, nail));\n    col = mix(col, wood, pick);\n    cov = max(cov, pick);\n  } else {\n    // the inner faces of the two gap pickets (their thickness) show toward the vanishing point\n    float faceM = step(0.38, abs(wb.x)) * (1.0 - smoothstep(0.356 - pxw, 0.356 + pxw, w.y));\n    col = mix(col, vec3(0.13, 0.14, 0.20) + 0.05 * vnoise(w * vec2(10.0, 60.0)), faceM);\n    cov = max(cov, faceM);\n  }\n  return vec4(col, cov);\n}\n\nvec4 flapWall(vec2 w, vec2 wb, float pxw, float flapLift) {\n  vec2 c = w - vec2(0.0, SLOT_Y);\n  vec2 cb = wb - vec2(0.0, SLOT_Y);\n  float dOpen = sdBox(c, vec2(0.31, 0.30), 0.07);\n  float dOpenB = sdBox(cb, vec2(0.31, 0.30), 0.07);\n  float dRim = sdBox(c, vec2(0.352, 0.342), 0.09);\n  // oxblood door: brushed paint, a moulded rail and two stiles, a brass kick plate, the frame beyond\n  float brush = vnoise(vec2(w.x * 4.0, w.y * 70.0));\n  vec3 col = mix(vec3(0.36, 0.075, 0.07), vec3(0.50, 0.12, 0.10), brush * 0.6 + 0.4 * smoothstep(-0.6, 0.6, w.y - w.x * 0.3));\n  float mould = min(abs(abs(w.x) - 0.60), abs(w.y - 0.45));\n  col *= 1.0 - 0.45 * (1.0 - smoothstep(0.004, 0.010, mould));\n  col += vec3(0.20, 0.07, 0.05) * (1.0 - smoothstep(0.0, 0.006, abs(mould - 0.012)));\n  float kick = step(w.y, -0.46) * step(-0.70, w.y) * step(abs(w.x), 0.88);\n  col = mix(col, vec3(0.55, 0.42, 0.22) * (0.75 + 0.35 * vnoise(vec2(w.x * 30.0, w.y * 6.0))), kick);\n  float outside = smoothstep(0.92, 0.92 + pxw, abs(w.x)) + smoothstep(1.15, 1.15 + pxw, w.y);\n  col = mix(col, vec3(0.05, 0.045, 0.07), sat(outside));\n  float cov = 1.0;\n  // brass rim of the flap\n  float rimM = 1.0 - smoothstep(-pxw, pxw, dRim);\n  vec3 brass = mix(vec3(0.42, 0.32, 0.16), vec3(0.78, 0.64, 0.34), 0.5 * smoothstep(0.34, -0.2, c.y) + 0.5 * (1.0 - smoothstep(0.0, 0.02, abs(dRim + 0.012))));\n  col = mix(col, brass, rimM);\n  // the opening: tunnel walls (the door's thickness) then the clear hole\n  float openM = 1.0 - smoothstep(-pxw, pxw, dOpen);\n  float tunnel = openM * smoothstep(-pxw, pxw, dOpenB);\n  vec3 tunCol = mix(vec3(0.10, 0.07, 0.08), vec3(0.30, 0.24, 0.14), smoothstep(-0.2, 0.3, c.y));\n  col = mix(col, tunCol, tunnel);\n  cov = mix(cov, tunnel, openM);\n  // the smoked flap hangs from a hinge along the top of the opening and lifts when the nose pushes\n  float hinge = SLOT_Y + 0.27;\n  float flapBottom = hinge - 0.56 * cos(flapLift);\n  float inFlap = openM * (1.0 - tunnel) * step(flapBottom, w.y) * step(w.y, hinge);\n  vec3 flapCol = mix(vec3(0.12, 0.11, 0.14), vec3(0.30, 0.30, 0.36), smoothstep(hinge, flapBottom, w.y) * 0.5);\n  col = mix(col, flapCol, inFlap);\n  cov = max(cov, inFlap * 0.45);\n  float flapEdge = (1.0 - smoothstep(0.0, 0.006, abs(w.y - flapBottom))) * openM * (1.0 - tunnel);\n  col = mix(col, vec3(0.62, 0.62, 0.68), flapEdge);\n  cov = max(cov, flapEdge * 0.7);\n  float hingeBar = (1.0 - smoothstep(0.008, 0.012, abs(w.y - hinge))) * step(abs(c.x), 0.30);\n  col = mix(col, vec3(0.08, 0.07, 0.08), hingeBar);\n  cov = max(cov, hingeBar);\n  return vec4(col, cov);\n}\n\nfloat glyphNine(vec2 p) {\n  float ring = abs(length(p - vec2(0.0, 0.028)) - 0.034) - 0.010;\n  float tail = sdBezier(p, vec2(0.034, 0.028), vec2(0.036, -0.045), vec2(-0.022, -0.062)).x - 0.010;\n  return min(ring, tail);\n}\n\nvec4 slotWall(vec2 w, vec2 wb, float pxw) {\n  vec2 c = w - vec2(0.0, SLOT_Y);\n  vec2 cb = wb - vec2(0.0, SLOT_Y);\n  float dSlot = sdBox(c, vec2(0.335, 0.072), 0.018);\n  float dSlotB = sdBox(cb, vec2(0.335, 0.072), 0.018);\n  float dPlate = sdBox(c, vec2(0.425, 0.13), 0.035);\n  // night-blue lacquer door with a long sheen, two panel grooves and a brass 9\n  vec3 col = mix(vec3(0.055, 0.085, 0.20), vec3(0.11, 0.17, 0.36), smoothstep(-0.9, 0.9, w.y * 0.7 - w.x * 0.5));\n  col += vec3(0.08, 0.10, 0.16) * exp(-pow((w.x * 0.8 + w.y * 0.6 - 0.35) / 0.07, 2.0));\n  float groove = min(abs(abs(w.x) - 0.56), abs(abs(w.y - 0.05) - 0.62));\n  col *= 1.0 - 0.5 * (1.0 - smoothstep(0.004, 0.009, groove));\n  float outside = smoothstep(0.92, 0.92 + pxw, abs(w.x)) + smoothstep(1.15, 1.15 + pxw, w.y);\n  col = mix(col, vec3(0.04, 0.04, 0.07), sat(outside));\n  vec3 brassHi = vec3(0.86, 0.70, 0.38);\n  vec3 brassLo = vec3(0.46, 0.33, 0.15);\n  float nine = glyphNine((w - vec2(0.0, 0.40)) / 1.4) * 1.4;\n  col = mix(col, mix(brassLo, brassHi, smoothstep(0.33, 0.47, w.y)), 1.0 - smoothstep(-pxw, pxw, nine));\n  // letter plate with an engraved border and two screws\n  float plateM = 1.0 - smoothstep(-pxw, pxw, dPlate);\n  vec3 plate = mix(brassLo, brassHi, 0.35 + 0.65 * smoothstep(-0.12, 0.12, c.y));\n  plate *= 1.0 - 0.35 * (1.0 - smoothstep(0.002, 0.005, abs(dPlate + 0.018)));\n  float screw = length(vec2(abs(c.x) - 0.385, c.y)) - 0.012;\n  plate = mix(plate, brassLo * 0.7, 1.0 - smoothstep(-pxw, pxw, screw));\n  col = mix(col, plate, plateM);\n  // the slot: its brass throat (the door's thickness), the inner flap tipped up along the top, the hole\n  float openM = 1.0 - smoothstep(-pxw, pxw, dSlot);\n  float tunnel = openM * smoothstep(-pxw, pxw, dSlotB);\n  vec3 throat = mix(vec3(0.22, 0.15, 0.06), vec3(0.55, 0.42, 0.20), smoothstep(-0.06, 0.07, c.y));\n  col = mix(col, throat, tunnel);\n  float innerFlap = openM * smoothstep(0.054, 0.058, c.y);\n  col = mix(col, brassLo * 0.8, innerFlap);\n  float cov = 1.0 - openM + max(tunnel, innerFlap);\n  return vec4(col, sat(cov));\n}\n\n// ---------------------------------------------------------------- the front paw on the glass\nfloat pawPads(vec2 p, float spread) {\n  vec2 pp = p / spread;\n  float mainPad = smin(sdEll(pp - vec2(0.0, -0.032), vec2(0.048, 0.032)), sdEll(vec2(abs(pp.x), pp.y) - vec2(0.022, -0.052), vec2(0.026, 0.02)), 0.02);\n  vec2 ta = vec2(abs(pp.x), pp.y);\n  float toes = min(sdEll(ta - vec2(0.058, 0.026), vec2(0.019, 0.023)), sdEll(ta - vec2(0.022, 0.058), vec2(0.019, 0.024)));\n  return min(mainPad, toes) * spread;\n}\nconst vec2 PAW_AT = vec2(-0.17, -0.37);\nvec4 pawColor(vec2 uv, float rise, float press, float px) {\n  vec2 p = uv - vec2(PAW_AT.x, mix(-0.86, PAW_AT.y, rise));\n  float d = sdEll(p, vec2(0.112, 0.118));\n  d = smin(d, sdBox(p - vec2(0.0, -0.30), vec2(0.088, 0.30), 0.06), 0.05);\n  float cov = 1.0 - smoothstep(-px, px, d);\n  float edge = smoothstep(-0.04, 0.0, d);\n  vec3 col = vec3(0.05, 0.048, 0.066) * (0.82 + 0.36 * vnoise(p * vec2(120.0, 30.0)));\n  col += vec3(0.46, 0.52, 0.80) * pow(edge, 3.0) * smoothstep(-0.05, 0.08, p.y - p.x * 0.6) * 0.8;\n  float pads = pawPads(p, 1.0 + 0.08 * press);\n  float padM = 1.0 - smoothstep(-px, px, pads);\n  vec3 padCol = mix(vec3(0.15, 0.10, 0.12), vec3(0.58, 0.50, 0.55), press * (1.0 - smoothstep(-0.014, 0.0, pads)));\n  col = mix(col, padCol, padM);\n  return vec4(col, cov);\n}\n\nvoid main() {\n  vec2 uv = (gl_FragCoord.xy - 0.5 * iResolution.xy) / iResolution.y;\n  float phase = mod(iTime, DURATION) / DURATION;\n  float b = phase * 24.0;            // bar clock: 24 bars of 2.5 s at 96 BPM\n  float beat = b * 4.0;\n  float px = 1.0 / iResolution.y;\n\n  float rb = relBar(b, 0.0);         // the same clock centred on the loop point, for events that straddle it\n\n  // doorways on the route: fence contact at bar 0, cat flap at bar 3.5, mail slot at bar 9.5\n  vec2 fence = wallClock(relBar(b, 22.25), 1.75, 0.75, 0.5, 2.0); // whiskers measure 0-0.75: room to spare\n  vec2 flap = wallClock(relBar(b, 2.0), 1.5, 1.0, 0.5, 2.5);      // tips meet the rim at 3.5: exact\n  vec2 slot = wallClock(relBar(b, 7.4), 2.1, 2.0, 0.5, 2.0);      // whiskers fit at 9.5, the body pours at 11.0\n  float flapLift = 1.48 * smoothstep(3.8, 4.1, b);\n  float fs = b - 4.75;\n  if (fs > 0.0) flapLift = 1.48 * exp(-2.2 * fs) * cos(7.5 * fs) * (1.0 - smoothstep(2.0, 2.6, fs));\n\n  // the cat is a little bigger at every doorway (0.82 at the fence, 0.92 at the flap, 1.0 at the slot);\n  // then it walks up to the viewer's glass (1.76), stays, and backs away to where it started\n  float sBase = 0.82 + 0.10 * easeIO((b - 1.5) / 1.5) + 0.08 * easeIO((b - 6.0) / 2.0) - 0.18 * easeIO((b - 13.0) / 2.0);\n  float toGlass = easeIO((b - 13.0) / 2.0) * (1.0 - easeIO((b - 19.5) / 2.5));\n  float glassA = smoothstep(14.85, 15.3, b) * (1.0 - smoothstep(19.5, 20.7, b));\n  float s = mix(sBase, 1.76, toGlass);\n\n  float measure = max(max(window(rb, 0.0, 0.75, 0.12), window(b, 3.5, 4.5, 0.12)), window(b, 9.5, 11.0, 0.12));\n  float still = max(measure, max(window(b, 11.0, 12.6, 0.15), window(b, 14.6, 19.6, 0.3)));\n  float walking = 1.0 - still;\n  vec2 catPos = vec2(walking * 0.004 * sin(beat * 3.14159265), mix(-0.02, -0.075, toGlass) + walking * 0.005 * cos(beat * 6.2831853));\n\n  // liquid: the body flattens to the slot's height, passes, and springs back round\n  float sy = 1.0;\n  if (b > 11.0 && b \u003c 12.0) sy = mix(1.0, 0.33, easeIO((b - 11.0) / 0.5));\n  float sp = b - 12.0;\n  if (sp >= 0.0 && sp \u003c 1.3) sy = 1.0 - 0.67 * exp(-3.4 * sp) * cos(9.0 * sp) * (1.0 - smoothstep(1.0, 1.3, sp));\n  float sx = 1.0 + 0.45 * (1.0 - sy);\n\n  float blink = max(max(1.0 - smoothstep(0.0, 0.07, abs(b - 2.85)), 1.0 - smoothstep(0.0, 0.07, abs(b - 8.4))),\n                max(1.0 - smoothstep(0.0, 0.07, abs(b - 22.6)), smoothstep(17.7, 18.0, b) * (1.0 - smoothstep(18.3, 18.65, b))));\n  float pupilW = mix(0.0085, 0.0215, smoothstep(14.0, 15.5, b) * (1.0 - smoothstep(19.6, 20.6, b)));\n  vec2 gaze = vec2(measure * 0.0075 * sin(b * 6.2831853), 0.0);\n  float tilt = 0.08 * smoothstep(16.3, 16.9, b) * (1.0 - smoothstep(17.8, 18.6, b));\n  // ears: flattened sideways while the body pours through the slot, a flick at the flap's clack and at the glass\n  gEar = 0.62 * window(b, 10.95, 12.35, 0.2) + 0.2 * window(b, 4.8, 5.0, 0.06) + 0.16 * window(b, 14.35, 14.55, 0.06);\n\n  vec2 q = (uv - catPos) / s;\n  float pxq = px / s;\n  vec2 qt = rot(-tilt) * q;\n  vec2 qb = vec2(qt.x / sx, SLOT_Y + (qt.y - SLOT_Y) / sy);\n  float pxb = pxq / min(sy, 1.0);\n\n  // ground: moonlit night haze, brightest behind the head so the black silhouette reads\n  vec3 col = mix(vec3(0.045, 0.040, 0.085), vec3(0.115, 0.095, 0.185), smoothstep(-0.7, 0.6, uv.y * 0.7 - uv.x * 0.45));\n  col += vec3(0.12, 0.10, 0.21) * exp(-2.6 * length((uv - catPos - vec2(0.0, 0.05 * s)) * vec2(1.0, 1.25) / s));\n  col += vec3(0.05, 0.04, 0.08) * (vnoise(uv * 3.0 + vec2(1.7, 4.2)) - 0.5);\n\n  vec4 cat = catColor(qb, pxb, blink, pupilW, gaze);\n  float catZ = 1.0 + catDepth(qb);\n\n  vec2 wq = uv - vec2(0.0, -0.02);\n  vec4 fW = vec4(0.0);\n  vec4 lW = vec4(0.0);\n  vec4 sW = vec4(0.0);\n  if (fence.y > 0.0) { fW = fenceWall(wq / 0.82 * fence.x, wq / 0.82 * (fence.x + 0.06), px / 0.82 * fence.x); fW.a *= fence.y; fW.rgb *= mix(1.0, 0.2, sat((fence.x - 1.0) / 2.0)); }\n  if (flap.y > 0.0) { lW = flapWall(wq / 0.92 * flap.x, wq / 0.92 * (flap.x + 0.06), px / 0.92 * flap.x, flapLift); lW.a *= flap.y; lW.rgb *= mix(1.0, 0.18, sat((flap.x - 1.0) / 1.7)); }\n  if (slot.y > 0.0) { sW = slotWall(wq * slot.x, wq * (slot.x + 0.06), px * slot.x); sW.a *= slot.y; sW.rgb *= mix(1.0, 0.18, sat((slot.x - 1.0) / 1.6)); }\n\n  // painter's order by depth: doorways behind this part of the cat, the cat, doorways between the cat's\n  // surface and its whiskers, the whiskers, then doorways still between the cat and the camera\n  if (fence.x >= catZ) col = mix(col, fW.rgb, fW.a);\n  if (flap.x >= catZ) col = mix(col, lW.rgb, lW.a);\n  if (slot.x >= catZ) col = mix(col, sW.rgb, sW.a);\n  col = mix(col, cat.rgb, cat.a);\n  if (fence.x >= 1.0 && fence.x \u003c catZ) col = mix(col, fW.rgb, fW.a);\n  if (flap.x >= 1.0 && flap.x \u003c catZ) col = mix(col, lW.rgb, lW.a);\n  if (slot.x >= 1.0 && slot.x \u003c catZ) col = mix(col, sW.rgb, sW.a);\n\n  // whiskers: the measuring instrument\n  float edgeX = 0.497 / s;\n  if (flap.y > 0.5 && flap.x \u003c= 1.0) edgeX = min(edgeX, 0.31 * 0.92 / (flap.x * s));\n  float vib = 0.011 * (exp(-5.0 * max(b - 4.55, 0.0)) * step(4.55, b) * step(b, 8.0) + exp(-5.0 * max(b - 9.5, 0.0)) * step(9.5, b) * step(b, 12.0)\n            + exp(-5.0 * max(rb - 0.05, 0.0)) * step(0.05, rb) * step(rb, 3.0) + exp(-4.0 * max(b - 19.55, 0.0)) * step(19.55, b) * step(b, 22.0));\n  // whisking: while they measure, the whiskers sweep forward and back once every two beats\n  float whisk = measure * 0.13 * sin(beat * 3.14159265);\n  float fan = mix(1.0 + 0.3 * measure + 0.1 * still + whisk, 0.4 + 0.9 * whisk, window(b, 9.1, 12.6, 0.2));\n  float core = 0.0;\n  float glow = 0.0;\n  float spark = 0.0;\n  if (abs(q.y + 0.07) \u003c 0.25) {\n    for (int side = 0; side \u003c 2; side++) {\n      float sgn = float(side) * 2.0 - 1.0;\n      vec2 qm = vec2(q.x * sgn, q.y);\n      float tl = -tilt * sgn;\n      for (int i = 0; i \u003c 4; i++) {\n        float fi = float(i);\n        vec2 root = vec2(0.034 + 0.006 * sin(fi * 1.9 + 0.4), -0.056 - 0.0067 * fi);\n        root = vec2(root.x * sx, SLOT_Y + (root.y - SLOT_Y) * sy);\n        root = rot(tl) * root;\n        float ang = (0.24 - 0.17 * fi) * fan + tl + 0.02 * walking * sin(beat * 3.14159265 + fi);\n        float len = 0.262 + 0.024 * sin(fi * 1.15 + 0.3);\n        whisker(qm, root, ang, len, edgeX, vib, b * 55.0 + fi * 1.3 + sgn, pxq, core, glow, spark);\n      }\n    }\n  }\n  col += vec3(0.95, 0.78, 0.52) * glow * 0.075;\n  col = mix(col, vec3(1.0, 0.95, 0.86), core * 0.95);\n\n  if (fence.x \u003c 1.0) col = mix(col, fW.rgb, fW.a);\n  if (flap.x \u003c 1.0) col = mix(col, lW.rgb, lW.a);\n  if (slot.x \u003c 1.0) col = mix(col, sW.rgb, sW.a);\n\n  // contact: a coral spark where a tip meets a rim or the screen's edge\n  vec3 coral = vec3(1.0, 0.42, 0.22);\n  col += coral * sat(spark) * 0.9;\n\n  // the paw rises and presses flat against the glass\n  float rise = easeIO((b - 15.5) / 0.5) * (1.0 - easeIO((b - 19.0) / 0.5));\n  float press = smoothstep(15.95, 16.1, b) * (1.0 - smoothstep(18.9, 19.05, b));\n  if (rise > 0.0) {\n    vec4 paw = pawColor(uv, rise, press, px);\n    col = mix(col, paw.rgb, paw.a);\n  }\n\n  // the glass of the viewer's screen: breath fog, a nose print, the pad print, a sheen, the bezel\n  if (glassA > 0.0 || (b > 19.0 && b \u003c 23.6)) {\n    vec2 nosePos = catPos + s * (rot(tilt) * vec2(0.0, -0.041));\n    float fog = 0.0;\n    for (int k = 0; k \u003c 4; k++) {\n      float tb = b - (15.25 + float(k));\n      if (tb > 0.0 && tb \u003c 1.2) {\n        float r = (0.06 + 0.2 * easeOut(tb / 0.16)) * (1.0 - 0.6 * easeIO((tb - 0.15) / 1.0));\n        float dn = length((uv - nosePos - vec2(0.0, -0.03)) * vec2(0.78, 1.0)) + 0.03 * (vnoise(uv * 22.0 + float(k) * 7.0) - 0.5);\n        float body = (1.0 - smoothstep(r * 0.25, r, dn)) * (0.78 + 0.22 * vnoise(uv * 16.0 + float(k) * 3.1));\n        fog = max(fog, body * (1.0 - smoothstep(0.5, 1.2, tb)) * smoothstep(0.0, 0.04, tb));\n      }\n    }\n    col = mix(col, vec3(0.62, 0.68, 0.80), fog * 0.34 * glassA);\n    // the paw's print stays on the glass after the cat has gone back into the dark, then dries off\n    float pawHold = smoothstep(16.0, 16.2, b) * (1.0 - smoothstep(21.6, 23.4, b));\n    float padPrint = 1.0 - smoothstep(-0.003, 0.006, pawPads(uv - PAW_AT, 1.08));\n    col += vec3(0.32, 0.34, 0.42) * padPrint * pawHold * (0.12 + 0.2 * (1.0 - rise));\n    float slide = sat((b - 15.0) / 5.0);\n    float sheen = exp(-pow((uv.x * 0.8 + uv.y * 0.6 - mix(-0.75, 0.55, slide)) / 0.05, 2.0));\n    sheen += 0.5 * exp(-pow((uv.x * 0.8 + uv.y * 0.6 - mix(-0.62, 0.68, slide)) / 0.012, 2.0));\n    col += vec3(0.62, 0.74, 0.92) * sheen * 0.085 * glassA;\n    float bezel = exp(-(0.5 - max(abs(uv.x), abs(uv.y))) / 0.006);\n    col += vec3(0.55, 0.62, 0.78) * bezel * 0.22 * glassA;\n  }\n  // a ring spreads from each first contact, at the whisker tips' height\n  float tipY = catPos.y + s * -0.085;\n  float ringT1 = b - 3.45;\n  if (ringT1 > 0.0 && ringT1 \u003c 0.8) {\n    float r = 0.015 + 0.12 * ringT1;\n    float dr = abs(length(vec2(abs(uv.x) - 0.31 * 0.92 / max(flap.x, 0.6), uv.y - tipY)) - r);\n    col += coral * (1.0 - smoothstep(0.0, 0.006, dr)) * exp(-4.0 * ringT1) * 0.8;\n  }\n  float ringT2 = b - 14.35;\n  if (ringT2 > 0.0 && ringT2 \u003c 0.8) {\n    float r = 0.015 + 0.16 * ringT2;\n    float dr = abs(length(vec2(abs(uv.x) - 0.5, uv.y - tipY)) - r);\n    col += coral * (1.0 - smoothstep(0.0, 0.007, dr)) * exp(-4.0 * ringT2) * 0.9;\n  }\n\n  // grade: soft vignette\n  col *= 1.0 - 0.28 * smoothstep(0.35, 0.78, length(uv));\n  col = pow(max(col, 0.0), vec3(0.95));\n  gl_FragColor = vec4(col, 1.0);\n}";
+
+  function createShader(gl, type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(shader);
+      console.error('Shader compile error:', log);
+      document.body.innerHTML = '<pre style="color:red;font-size:12px;padding:20px;">' + log + '</pre>';
+      gl.deleteShader(shader);
+      window.ready = false;
+      return null;
+    }
+    return shader;
+  }
+
+  const vertexShader = createShader(gl, gl.VERTEX_SHADER, vertexShaderSource);
+  const fragmentShader = createShader(gl, gl.FRAGMENT_SHADER, fragmentShaderSource);
+
+  const program = gl.createProgram();
+  gl.attachShader(program, vertexShader);
+  gl.attachShader(program, fragmentShader);
+  gl.linkProgram(program);
+
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.error('Program link error:', gl.getProgramInfoLog(program));
+    window.ready = false;
+  } else {
+    const positionBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      -1, -1,
+       1, -1,
+      -1,  1,
+       1,  1
+    ]), gl.STATIC_DRAW);
+
+    const positionLocation = gl.getAttribLocation(program, 'a_position');
+    const timeLocation = gl.getUniformLocation(program, 'iTime');
+    const resolutionLocation = gl.getUniformLocation(program, 'iResolution');
+
+    window.renderFrame = function(time) {
+      gl.viewport(0, 0, 800, 800);
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      gl.useProgram(program);
+
+      gl.enableVertexAttribArray(positionLocation);
+      gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+      gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
+
+      gl.uniform1f(timeLocation, time);
+      gl.uniform2f(resolutionLocation, 800, 800);
+
+      // Public Pages controls are installed only in the exported document.
+      // Unset GLSL delta uniforms stay zero throughout ordinary capture.
+      if (window.__applyAnimationControls) window.__applyAnimationControls(gl, program);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      return canvas.toDataURL('image/png');
+    };
+
+    window.ready = true;
+  }
+}
+
+document.body.appendChild(canvas);
+let startTime = Date.now();
+function animate() {
+  const time = (Date.now() - startTime) / 1000;
+  const loopDuration = 60;
+  if (window.renderFrame) {
+    window.renderFrame(time % loopDuration);
+  }
+  requestAnimationFrame(animate);
+}
+animate();
+
+window.audioDuration = 60;
+  </script>
+  <script>
+// Audio in its OWN script block: a syntax error here must not kill the visual
+// init above — it lands in window._errors via the bootstrap listener instead.
+
+
+
+  </script>
+<script type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 96\\n// DURATION: 60\\n// FORM: fence measure 0-4 | flap break 4-8 | slot hush 8-11 | pour and approach 11-16 | screen peak 16-20 | dark return 20-24\\n// TONAL CENTER: E minor\\n// MOTIF: E5 G5 B5 D6 B5 G5 E5 - two-bar cell; bar 1 attacks on 1, the and of 1, the and of 2 and 4; bar 2 attacks on the and of 1, the and of 2 and 4, with rests between phrases\\n// HARMONIC PLAN: Em9 | Cmaj7 | Am9 | B7 four-bar loop, unchanged across all 24 cycles; slot hush (8-11) leaves the dominant out, pour and approach enters on B7 at cycle 11, and the closing B7 resolves into Em9 across the loop point\\n// GROOVE: LinnDrum - kick on 1 and the and of 2, snare on 2 and 4, swung closed sixteenths with lighter inner hits and a gap on 3, ghost rim on the last sixteenth, open hat on the and of 4 through cycles 12-17; slow, slinky and slightly late\\n\\nsamples('https://strudel.b-cdn.net/tidal-drum-machines.json')\\n\\nconst kick = s(\\\"bd:2 [~ bd:2] ~ ~\\\").bank(\\\"LinnDrum\\\")\\n  .velocity(\\\"1 0.65\\\")\\n  .attack(0.001).decay(0.17).sustain(0).release(0.07).clip(0.3)\\n  .lpf(2400).gain(0.22)\\n\\nconst hats = s(\\\"[[hh@3 hh@2] [hh@3 hh@2]] [[hh@3 hh@2] [hh@3 hh@2]] [[hh@3 hh@2] [~ hh]] [[hh@3 hh@2] [hh@3 hh@2]]\\\").bank(\\\"LinnDrum\\\")\\n  .velocity(\\\"[1 0.4]*8\\\")\\n  .degradeBy(0.05)\\n  .attack(0.001).decay(0.042).sustain(0).release(0.03).clip(0.4)\\n  .hpf(380).lpf(8600).gain(0.14)\\n\\nconst snare = s(\\\"~ sd:1 ~ sd:1\\\").bank(\\\"LinnDrum\\\")\\n  .velocity(\\\"1 0.9\\\")\\n  .attack(0.001).decay(0.1).sustain(0).release(0.05).clip(0.25)\\n  .hpf(200).lpf(7400).room(0.06).roomsize(1.1).orbit(1).gain(0.17)\\n\\nconst rim = s(\\\"~ ~ ~ [~ ~ ~ rim]\\\").bank(\\\"LinnDrum\\\")\\n  .attack(0.001).decay(0.05).sustain(0).release(0.03).clip(0.5)\\n  .hpf(700).lpf(7000).gain(0.07)\\n\\nconst openhat = s(\\\"~ ~ ~ [~ oh]\\\").bank(\\\"LinnDrum\\\")\\n  .attack(0.002).decay(0.17).sustain(0).release(0.08).clip(0.6)\\n  .hpf(450).lpf(8200).gain(0.09)\\n\\nconst fill = s(\\\"[bd:2 ~] [sd:1 [~ sd:1]] [lt mt] [sd:1 [ht ht]]\\\").bank(\\\"LinnDrum\\\")\\n  .velocity(\\\"0.9 0.72 0.8 1\\\")\\n  .attack(0.001).decay(0.12).sustain(0).release(0.05).clip(0.3)\\n  .hpf(150).lpf(7600).gain(0.15)\\n\\nconst bassFig = note(\\\"\u003ce2 c2 a1 b1>\\\").struct(\\\"\u003c[x ~ [~ x] ~] [x ~ [~ x] [~ x]]>\\\")\\n\\nconst padChords = note(\\\"\u003c[e3,g3,b3,d4,f#4] [c3,e3,g3,b3] [a2,c3,e3,g3,b3] [b2,d#3,f#3,a3]>\\\")\\nconst padWide = note(\\\"\u003c[d4,f#4] [b3,e4] [c4,e4] [a3,d#4]>\\\")\\n\\nconst motif = note(\\\"\u003c[[e5 g5] [~ b5] ~ d6] [[~ b5] [~ g5] ~ e5]>\\\")\\n\\nconst pluck = (p, g) => p.late(0.01).s(\\\"triangle\\\")\\n  .attack(0.008).decay(0.15).sustain(0.24).release(0.3).clip(0.5)\\n  .lpf(7400).room(0.2).roomsize(1.6).orbit(3).gain(g)\\n\\nconst sing = (p, g) => p.late(0.01).s(\\\"triangle\\\")\\n  .attack(0.012).decay(0.5).sustain(0.28).release(0.7).clip(0.95)\\n  .lpf(7000).room(0.26).roomsize(1.6).orbit(3).gain(g)\\n\\n$: arrange(\\n  [4, stack(kick, hats, rim)],\\n  [4, stack(kick, snare, hats, rim)],\\n  [3, stack(kick, hats)],\\n  [5, stack(\\n    fill.mask(\\\"\u003c1 0 0 0 0>\\\"),\\n    stack(kick, snare, hats, rim, openhat).mask(\\\"\u003c0 1 1 1 1>\\\")\\n  )],\\n  [4, stack(kick, snare, hats.mask(\\\"\u003c1 1 [1 1 1 0] 1>\\\"), rim, openhat.mask(\\\"\u003c1 1 0 0>\\\"))],\\n  [4, stack(kick, hats.mask(\\\"\u003c1 1 1 [1 1 1 0]>\\\"), rim)]\\n)\\n\\n$: stack(\\n  bassFig.late(0.016).s(\\\"sine\\\").gain(0.17),\\n  bassFig.late(0.016).s(\\\"triangle\\\").gain(0.095),\\n  bassFig.late(0.016).add(note(-12)).s(\\\"sine\\\").gain(0.036).mask(arrange([16, pure(0)], [4, pure(1)], [4, pure(0)]))\\n).attack(0.01).decay(0.42).sustain(0.18).release(0.14).clip(0.6)\\n  .lpf(1500).lpq(0.7).pan(0.5).orbit(1)\\n\\n$: stack(\\n  padChords.s(\\\"triangle\\\").gain(0.17),\\n  padChords.add(note(0.11)).s(\\\"sawtooth\\\").gain(0.09),\\n  padChords.add(note(-0.11)).s(\\\"sawtooth\\\").gain(0.09),\\n  padWide.s(\\\"triangle\\\").gain(0.078).mask(arrange([16, pure(0)], [4, pure(1)], [4, pure(0)]))\\n).attack(0.12).decay(0.6).sustain(0.55).release(1.1).clip(0.72)\\n  .lpf(arrange([4, pure(1500)], [4, pure(1950)], [3, pure(1750)], [5, pure(2100)], [4, pure(2550)], [4, pure(1500)]))\\n  .hpf(220).lpq(0.8).room(0.3).roomsize(2.6).orbit(2).pan(0.5)\\n\\n$: arrange(\\n  [4, pluck(motif.mask(\\\"\u003c1 1 [1 1 1 0] 1>\\\"), 0.28)],\\n  [4, stack(\\n    pluck(motif.mask(\\\"\u003c[0 0 1 1] 1 1 1>\\\"), 0.28),\\n    pluck(note(\\\"\u003c[[e5 g5 b5 d6] ~ ~ ~] ~ ~ ~>\\\"), 0.24)\\n  )],\\n  [3, stack(\\n    pluck(motif.mask(\\\"\u003c1 1 0>\\\"), 0.23),\\n    pluck(note(\\\"\u003c~ ~ [[e5 g5] ~ ~ ~]>\\\"), 0.23)\\n  )],\\n  [5, stack(\\n    pluck(note(\\\"\u003c[[d6 b5] [g5 e5] ~ ~] ~ ~ ~ ~>\\\"), 0.28),\\n    pluck(motif.late(1).mask(\\\"\u003c0 1 1 0 0>\\\"), 0.28),\\n    sing(note(\\\"\u003c~ ~ ~ [[e5,g5,b5,d6] ~ ~ ~] ~>\\\"), 0.14),\\n    pluck(note(\\\"\u003c~ ~ ~ ~ [[~ b5] ~ e5 ~]>\\\"), 0.22)\\n  )],\\n  [4, stack(\\n    pluck(motif, 0.28),\\n    pluck(motif.add(note(12)), 0.08),\\n    sing(note(\\\"\u003c~ ~ [~ ~ ~ d6] ~>\\\"), 0.24)\\n  )],\\n  [4, stack(\\n    pluck(motif.mask(\\\"\u003c1 1 0 0>\\\"), 0.27),\\n    pluck(note(\\\"\u003c~ ~ [[e5 g5] ~ ~ ~] [b5 ~ ~ ~]>\\\"), 0.24)\\n  )]\\n)\\n\\n$: arrange(\\n  [4, note(\\\"\u003c~ ~ ~ [~ [b6,f#7]]>\\\").off(0.012, x => x.add(note(-0.4)))\\n    .s(\\\"triangle\\\").attack(0.001).decay(0.1).sustain(0.08).release(0.3).clip(0.3)\\n    .hpf(1600).lpf(9000).room(0.16).roomsize(1.3).orbit(4).gain(0.14)],\\n  [4, stack(\\n    note(\\\"\u003c[g1 ~ ~ ~] ~ ~ ~>\\\").s(\\\"sine\\\")\\n      .attack(0.002).decay(0.14).sustain(0).release(0.09).clip(0.25).lpf(320).gain(0.1),\\n    s(\\\"\u003c[[~ white ~ ~] ~ ~ ~] ~ ~ ~>\\\")\\n      .attack(0.012).decay(0.14).sustain(0).release(0.05).clip(1.4)\\n      .hpf(1100).lpf(2600).lpenv(2.4).lpa(0.01).lpd(0.18).lpq(2).gain(0.045),\\n    note(\\\"\u003c[[~ ~ c6 ~] ~ ~ ~] ~ ~ ~>\\\").s(\\\"triangle\\\")\\n      .attack(0.001).decay(0.09).sustain(0).release(0.1).clip(0.3)\\n      .hpf(900).lpf(8000).gain(0.09)\\n  )],\\n  [3, silence],\\n  [5, stack(\\n    s(\\\"\u003c[white ~ ~ ~] ~ ~ ~ ~>\\\")\\n      .attack(0.03).decay(0.8).sustain(0).release(0.1).clip(1.3)\\n      .hpf(260).lpf(1500).lpenv(-2.4).lpa(0.03).lpd(0.6).lpq(3).gain(0.042),\\n    note(\\\"\u003c[~ [~ b6] ~ ~] ~ ~ ~ ~>\\\").s(\\\"triangle\\\")\\n      .attack(0.001).decay(0.06).sustain(0).release(0.08).clip(0.3).hpf(1400).gain(0.05),\\n    note(\\\"\u003c~ ~ ~ [~ [[e7 d#7] ~ ~ ~] ~] ~>\\\").s(\\\"triangle\\\")\\n      .attack(0.001).decay(0.07).sustain(0).release(0.14).clip(0.4)\\n      .hpf(1800).room(0.14).roomsize(1.3).orbit(4).pan(0.12).gain(0.16),\\n    note(\\\"\u003c~ ~ ~ [~ [[f#7 f7] ~ ~ ~] ~] ~>\\\").s(\\\"triangle\\\")\\n      .attack(0.001).decay(0.07).sustain(0).release(0.14).clip(0.4)\\n      .hpf(1800).room(0.14).roomsize(1.3).orbit(4).pan(0.88).gain(0.16)\\n  )],\\n  [4, stack(\\n    note(\\\"\u003c[f1 ~ ~ ~] ~ ~ ~>\\\").s(\\\"sine\\\")\\n      .attack(0.004).decay(0.24).sustain(0).release(0.1).clip(0.3).lpf(240).gain(0.095),\\n    note(\\\"\u003c[[~ a3 ~ ~] ~ ~ ~] ~ ~ ~>\\\").s(\\\"triangle\\\")\\n      .attack(0.006).decay(0.16).sustain(0).release(0.08).clip(0.3).lpf(1100).gain(0.048),\\n    note(\\\"\u003c[[~ ~ b6 ~] ~ ~ ~] ~ ~ ~>\\\").s(\\\"triangle\\\")\\n      .attack(0.001).decay(0.42).sustain(0).release(0.14).clip(0.5).hpf(1500).gain(0.033)\\n  )],\\n  [4, silence]\\n)\",\"bpm\":96,\"durationSec\":60,\"renderDurationSec\":63,\"cps\":0.4,\"cycles\":24,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+</body>
+</html>

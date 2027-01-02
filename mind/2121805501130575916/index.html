@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  
+  <style>
+    
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+  </style>
+    <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+</head>
+<body>
+    <div id="audio-controls">
+      <button id="audio-toggle" disabled title="Loading Strudel…">⏳ Loading…</button>
+    </div>
+  <script>
+window._errors = [];
+window.addEventListener('error', (e) => {
+  window._errors.push(e.message + ' at ' + e.filename + ':' + e.lineno);
+  console.error(e.message, e.filename, e.lineno);
+});
+
+// DURATION: 64
+const canvas = document.createElement('canvas');
+canvas.width = 900;
+canvas.height = 900;
+document.body.appendChild(canvas);
+const ctx = canvas.getContext('2d');
+(() => {
+  // THE HOLE YOU PAINT OVER. Every eye has a hole where its nerve leaves: the optic disc has no
+  // receptors, and the brain paints over the gap with whatever surrounds it. The film is a working
+  // blind-spot card. Close the left eye, look at the +, bring the screen closer: the void cat sits
+  // exactly where the right eye's blind spot falls (15.5 deg temporal, 1.5 deg below the horizon), and
+  // vanishes into the ruled lines. Then the card shows what the brain did (the lines paint over the
+  // cat), bends into the back of the eye (every ruled line becomes a nerve fibre running from the +
+  // on the fovea to the disc), and the cat is sitting in the hole. It turns around and looks back.
+  //
+  // Clock: 90 BPM, one 8/3 s bar per score cycle, 24 bars. b = bar position.
+  //   b 0-8    the test              b 8-10   the lines paint over the cat (filling-in)
+  //   b 10-12  card bends into eye    b 12-17  the back of the eye; b 15.0 (40.0 s) the cat looks back
+  //   b 17-19  eye flattens to card   b 19-24  the test again (loops to b 0)
+  const W = 900, H = 900, DURATION = 64, BPM = 90, BEAT = 60 / BPM, BAR = 4 * BEAT, BARS = 24;
+  const TAU = Math.PI * 2;
+  const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+  const sstep = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); };
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const ease = u => { u = clamp(u, 0, 1); return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; };
+  const win = (x, a, b, c, d) => sstep(a, b, x) * (1 - sstep(c, d, x));
+  let seed = 0x5eeb11d;
+  const rnd = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const SW = 1200, SH = 1000;                                      // eye layers reach past the frame for the push-in
+
+  // ------------------------------------------------------------------ layout
+  // Card: + at PLUS, cat centred on the right eye's blind spot 700 px to its right. At any viewing
+  // distance where 700 px subtends 15.5 deg, the blind spot spans x 666-927 and y 311-642; the cat's
+  // box (x 722-867, y 371-582) sits inside with ~60 px to spare on every side.
+  const PLUS = { x: 95, y: 410 };
+  const CAT_CARD = { x: 781, y: 575, s: 0.88 };
+  // Eye: the + lands on the fovea, the cat on the optic disc.
+  const FOV = { x: 255, y: 478 };
+  const DISC = { x: 730, y: 430, rx: 88, ry: 104 };
+  const CAT_FUND = { x: DISC.x - 8.7, y: DISC.y + 62.7, s: 0.56 };
+  const AP = { x: 450, y: 440, r: 412 };
+  const RULE = { x0: 40, x1: 870, y0: 171, step: 22, n: 27 };
+  const INK = [30, 34, 46], PAPER = [236, 227, 203];
+  const SERIF = '"Baskerville", "Hoefler Text", Georgia, serif';
+
+  // ------------------------------------------------------------------ value noise (setup only)
+  const noiseGrid = (n) => { const g = new Float32Array((n + 1) * (n + 1)); for (let i = 0; i < g.length; i++) g[i] = rnd(); return g; };
+  const sampleGrid = (g, n, x, y) => {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const i = (yi % n) * (n + 1) + (xi % n);
+    const a = g[i], b = g[i + 1], c = g[i + n + 1], d = g[i + n + 2];
+    return lerp(lerp(a, b, sx), lerp(c, d, sx), sy);
+  };
+  const fbmField = (res, octaves) => {
+    const grids = []; for (let o = 0; o < octaves; o++) grids.push({ g: noiseGrid(8 << o), n: 8 << o });
+    const out = new Float32Array(res * res);
+    for (let y = 0; y < res; y++) for (let x = 0; x < res; x++) {
+      let v = 0, amp = 0.5, tot = 0;
+      for (let o = 0; o < octaves; o++) {
+        const { g, n } = grids[o];
+        v += amp * sampleGrid(g, n, (x / res) * n, (y / res) * n); tot += amp; amp *= 0.5;
+      }
+      out[y * res + x] = v / tot;
+    }
+    return out;
+  };
+
+  // ------------------------------------------------------------------ paper (static)
+  const paper = mk(W, H);
+  {
+    const p = paper.getContext('2d');
+    p.fillStyle = `rgb(${PAPER})`; p.fillRect(0, 0, W, H);
+    const res = 150, f = fbmField(res, 3), sm = mk(res, res), sc = sm.getContext('2d'), img = sc.createImageData(res, res);
+    for (let i = 0; i < res * res; i++) {
+      const v = (f[i] - 0.5) * 2;
+      img.data[i * 4] = 120 + 60 * v; img.data[i * 4 + 1] = 100 + 50 * v; img.data[i * 4 + 2] = 70 + 40 * v; img.data[i * 4 + 3] = 255;
+    }
+    sc.putImageData(img, 0, 0);
+    p.globalAlpha = 0.07; p.imageSmoothingEnabled = true; p.drawImage(sm, 0, 0, W, H);
+    p.globalAlpha = 1;
+    for (let i = 0; i < 1400; i++) {                       // paper fibres
+      const x = rnd() * W, y = rnd() * H, a = rnd() * TAU, l = 4 + rnd() * 12;
+      p.strokeStyle = rnd() < 0.5 ? 'rgba(120,96,60,0.07)' : 'rgba(255,250,235,0.18)';
+      p.lineWidth = 0.6 + rnd() * 0.6;
+      p.beginPath(); p.moveTo(x, y); p.quadraticCurveTo(x + Math.cos(a + 0.4) * l * 0.5, y + Math.sin(a + 0.4) * l * 0.5, x + Math.cos(a) * l, y + Math.sin(a) * l); p.stroke();
+    }
+    const vg = p.createRadialGradient(450, 450, 300, 450, 450, 680);
+    vg.addColorStop(0, 'rgba(80,60,30,0)'); vg.addColorStop(1, 'rgba(80,60,30,0.16)');
+    p.fillStyle = vg; p.fillRect(0, 0, W, H);
+  }
+
+  // ------------------------------------------------------------------ retina (static)
+  const retina = mk(SW, SH);
+  {
+    const r = retina.getContext('2d');
+    const g = r.createRadialGradient(480, 450, 20, 470, 445, 640);
+    g.addColorStop(0, 'rgb(222,112,54)'); g.addColorStop(0.4, 'rgb(208,94,43)');
+    g.addColorStop(0.75, 'rgb(176,66,28)'); g.addColorStop(1, 'rgb(120,36,14)');
+    r.fillStyle = g; r.fillRect(0, 0, SW, SH);
+    // choroid mottling
+    const res = 220, f = fbmField(res, 4), sm = mk(res, res), sc = sm.getContext('2d'), img = sc.createImageData(res, res);
+    for (let i = 0; i < res * res; i++) {
+      const v = clamp((f[i] - 0.5) * 2.4, -1, 1);
+      img.data[i * 4] = 128 + 110 * v; img.data[i * 4 + 1] = 70 + 50 * v; img.data[i * 4 + 2] = 40 + 30 * v; img.data[i * 4 + 3] = 255;
+    }
+    sc.putImageData(img, 0, 0);
+    r.globalCompositeOperation = 'overlay'; r.globalAlpha = 0.32; r.drawImage(sm, 0, 0, SW, SW);
+    r.globalCompositeOperation = 'source-over'; r.globalAlpha = 1;
+    // macula: pigment pit around the fovea and a faint reflex ring (the foveal glint is drawn per frame)
+    const m = r.createRadialGradient(FOV.x, FOV.y, 0, FOV.x, FOV.y, 150);
+    m.addColorStop(0, 'rgba(70,16,6,0.78)'); m.addColorStop(0.35, 'rgba(98,26,10,0.5)'); m.addColorStop(1, 'rgba(110,30,12,0)');
+    r.fillStyle = m; r.fillRect(0, 0, SW, SH);
+    r.strokeStyle = 'rgba(255,200,150,0.07)'; r.lineWidth = 10;
+    r.beginPath(); r.ellipse(FOV.x, FOV.y, 128, 112, 0, 0, TAU); r.stroke();
+  }
+
+  // ------------------------------------------------------------------ vessels (static, two layers)
+  const veins = mk(SW, SH), arteries = mk(SW, SH);
+  {
+    const trees = { vein: [], artery: [] };
+    const insideEye = (x, y) => x > 0 && x < SW && y > 0 && y < SH && Math.hypot(x - AP.x, y - AP.y) < 560;
+    const grow = (list, x, y, heading, len, w0, w1, jitter, depth, outward) => {
+      const pts = [[x, y]], ws = [w0], n = Math.max(2, Math.round(len / 4));
+      let a = heading(0), drift = 0;
+      for (let i = 1; i <= n; i++) {
+        const u = i / n;
+        drift = drift * 0.9 + (rnd() - 0.5) * jitter;
+        a = heading(u) + drift;
+        x += Math.cos(a) * 4; y += Math.sin(a) * 4;
+        if (!insideEye(x, y) || Math.hypot(x - FOV.x, y - FOV.y) < 88) break;
+        pts.push([x, y]); ws.push(lerp(w0, w1, u));
+      }
+      list.push({ pts, ws });
+      if (depth <= 0 || pts.length < 12) return;
+      const spots = depth === 2 ? [0.3, 0.5, 0.68, 0.86] : [0.55];
+      spots.forEach((s, k) => {
+        const i = Math.floor(s * (pts.length - 1));
+        if (i < 10) return;
+        const [bx, by] = pts[i];
+        const dir = Math.atan2(pts[i][1] - pts[i - 2][1], pts[i][0] - pts[i - 2][0]);
+        const side = (k % 2 === 0 ? outward : -outward);
+        const toward = side === -outward;            // twigs on the macular side stay short and fine
+        const off = side * (0.5 + rnd() * 0.4);
+        const bl = (toward ? 28 + rnd() * 40 : 90 + rnd() * 120) * (depth === 2 ? 1 : 0.55);
+        const bend = side * (0.15 + rnd() * 0.35);
+        grow(list, bx, by, (u) => dir + off + bend * u, bl, ws[i] * (toward ? 0.42 : 0.6), 0.8, jitter * 1.2, toward ? 0 : depth - 1, side);
+      });
+    };
+    const deg = Math.PI / 180;
+    const trunk = (type, h0, turn1, turn2, len, w0, w1, outward, depth = 2) => grow(trees[type], DISC.x + Math.cos(h0) * 6, DISC.y + Math.sin(h0) * 6,
+      (u) => h0 + turn1 * sstep(0, 0.45, u) + turn2 * sstep(0.45, 1, u), len, w0, w1, 0.05, depth, outward);
+    // superior / inferior temporal arcades arch around the macula; the nasal vessels run out short
+    trunk('vein', -100 * deg, -80 * deg, -4 * deg, 600, 7.2, 2.0, -1);
+    trunk('vein', 100 * deg, 82 * deg, 2 * deg, 590, 7.0, 2.0, 1);
+    trunk('vein', -62 * deg, 30 * deg, 6 * deg, 300, 5.0, 1.6, -1, 1);
+    trunk('vein', 64 * deg, -30 * deg, -6 * deg, 300, 4.8, 1.6, 1, 1);
+    trunk('artery', -108 * deg, -72 * deg, -6 * deg, 590, 5.4, 1.5, -1);
+    trunk('artery', 110 * deg, 74 * deg, 4 * deg, 580, 5.2, 1.5, 1);
+    trunk('artery', -50 * deg, 26 * deg, 8 * deg, 290, 3.8, 1.2, -1, 1);
+    trunk('artery', 52 * deg, -24 * deg, -8 * deg, 290, 3.8, 1.2, 1, 1);
+    trunk('artery', -4 * deg, 6 * deg, -4 * deg, 170, 2.6, 1.0, 1, 0);
+    trunk('vein', 176 * deg, 6 * deg, 6 * deg, 150, 2.4, 0.9, 1, 0);       // a macular twig
+    const paint = (c, list, edge, core, reflex) => {
+      c.lineCap = 'round'; c.lineJoin = 'round';
+      const pass = (style, k, add) => {
+        c.strokeStyle = style;
+        for (const { pts, ws } of list) {
+          for (let i = 1; i < pts.length; i++) {
+            c.lineWidth = Math.max(0.6, ws[i] * k + add);
+            c.beginPath(); c.moveTo(pts[i - 1][0], pts[i - 1][1]); c.lineTo(pts[i][0], pts[i][1]); c.stroke();
+          }
+        }
+      };
+      pass(edge, 1, 1.6); pass(core, 1, 0);
+      if (reflex) pass(reflex, 0.26, 0);
+    };
+    paint(veins.getContext('2d'), trees.vein, 'rgba(62,10,8,0.75)', 'rgb(112,22,17)', 'rgba(170,60,45,0.45)');
+    paint(arteries.getContext('2d'), trees.artery, 'rgba(110,22,14,0.6)', 'rgb(190,54,32)', 'rgba(246,150,110,0.85)');
+  }
+
+  // ------------------------------------------------------------------ lines -> nerve fibres
+  // Every ruled line becomes a circular arc from the fovea (where the + lands) to the disc (where the cat
+  // lands): the field lines of a source-sink pair, close to how the retinal nerve fibre layer runs,
+  // arching around the macula into the disc. Lines nearest the + -> cat axis become the flattest arcs.
+  const NP = 128;
+  const axisY = (x) => lerp(PLUS.y, CAT_CARD.y - 100, (x - PLUS.x) / 700);
+  const LINES = [];
+  {
+    const ys = []; for (let k = 0; k < RULE.n; k++) ys.push(RULE.y0 + k * RULE.step);
+    const above = ys.filter(y => y < axisY(450)).reverse(), below = ys.filter(y => y >= axisY(450));
+    const build = (y, rank, count, sgn) => {
+      const a = sgn * 0.9 * Math.PI * Math.pow((rank - 0.5) / count, 0.85);
+      const comp = 0.72 * sstep(0.45 * Math.PI, 0.9 * Math.PI, Math.abs(a));
+      const g = (s) => s - comp * Math.sin(TAU * s) / TAU;
+      const card = [], fib = [];
+      const dx = DISC.x - FOV.x, dy = DISC.y - FOV.y, d = Math.hypot(dx, dy), nx = dy / d, ny = -dx / d;
+      const mx = (FOV.x + DISC.x) / 2, my = (FOV.y + DISC.y) / 2;
+      const aa = Math.abs(a), r = d / (2 * Math.sin(aa)), h = r * Math.cos(aa);
+      const cx = mx - sgn * nx * h, cy = my - sgn * ny * h;
+      const thA = Math.atan2(FOV.y - cy, FOV.x - cx);
+      const midX = mx + sgn * nx * (r - h), midY = my + sgn * ny * (r - h);
+      const thM = Math.atan2(midY - cy, midX - cx);
+      const wrap = (v) => Math.atan2(Math.sin(v), Math.cos(v));
+      const sweep = Math.abs(wrap(thA + aa - thM)) < Math.abs(wrap(thA - aa - thM)) ? 2 * aa : -2 * aa;
+      for (let i = 0; i < NP; i++) {
+        const s = g(i / (NP - 1));
+        card.push([lerp(RULE.x0, RULE.x1, s), y]);
+        const th = thA + sweep * s;
+        fib.push([cx + r * Math.cos(th), cy + r * Math.sin(th)]);
+      }
+      LINES.push({ y, rank, count, card, fib, inAt: 10.0 + 0.4 * (rank - 1) / count, outAt: 17.25 + 0.4 * (1 - (rank - 1) / count) });
+    };
+    above.forEach((y, i) => build(y, i + 1, above.length, 1));
+    below.forEach((y, i) => build(y, i + 1, below.length, -1));
+    LINES.sort((p, q) => p.y - q.y);
+  }
+  const lineMorph = (L, b) => ease((b - L.inAt) / 1.5) * (1 - ease((b - L.outAt) / 1.4));
+
+  // ------------------------------------------------------------------ the cat (local units, facing left, feet at 0,0)
+  const BODY = [[-58, 0], [-55, -8], [-49, -30], [-47, -60], [-52, -88], [-55, -112], [-48, -134], [-40, -146], [-2, -151],
+    [18, -140], [32, -120], [44, -98], [56, -76], [66, -50], [68, -26], [60, -6], [48, 0], [8, 1], [-8, 0], [-12, -10],
+    [-16, 0], [-38, 1]];
+  const BODY_SHARP = BODY.map((_, i) => i === 0 || i === 16 || i === 18 || i === 19 || i === 20);
+  const HEAD_P = [[-42, -150], [-58, -157], [-67, -166], [-62, -176], [-52, -190], [-46, -198], [-40, -232], [-26, -205],
+    [-20, -204], [-14, -206], [-4, -229], [4, -200], [10, -184], [8, -164], [-8, -150], [-28, -146]];
+  const HEAD_F = [[-24, -142], [-46, -148], [-62, -162], [-61, -178], [-55, -191], [-57, -198], [-54, -233], [-37, -207],
+    [-24, -205], [-11, -207], [6, -233], [9, -198], [13, -180], [14, -162], [-2, -148], [-14, -143]];
+  const HEAD_SHARP = HEAD_P.map((_, i) => i === 6 || i === 10);
+  const smoothPath = (path, pts, sharp) => {
+    const n = pts.length;
+    path.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+      const k1 = sharp[i] ? 0.02 : 1 / 6, k2 = sharp[(i + 1) % n] ? 0.02 : 1 / 6;
+      path.bezierCurveTo(p1[0] + (p2[0] - p0[0]) * k1, p1[1] + (p2[1] - p0[1]) * k1,
+        p2[0] - (p3[0] - p1[0]) * k2, p2[1] - (p3[1] - p1[1]) * k2, p2[0], p2[1]);
+    }
+    path.closePath();
+  };
+  const catrom = (pts, n) => {
+    const out = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+      for (let j = 0; j < n; j++) {
+        const t = j / n, t2 = t * t, t3 = t2 * t;
+        out.push([0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+          0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)]);
+      }
+    }
+    out.push(pts[pts.length - 1]);
+    return out;
+  };
+  const catPaths = (st) => {
+    const body = new Path2D(), head = new Path2D(), tail = new Path2D();
+    const br = st.breath;
+    smoothPath(body, BODY.map(([x, y]) => [x * (1 + 0.6 * br * (y < -40 ? 1 : 0.3)), y * (1 + br)]), BODY_SHARP);
+    const hp = HEAD_P.map((p, i) => {
+      const q = HEAD_F[i], x = lerp(p[0], q[0], st.head), y = lerp(p[1], q[1], st.head);
+      const flick = (i >= 9 && i <= 11) ? st.ear : 0;            // the far ear twitches back
+      return [x + flick * 7, y * (1 + br) + flick * 8];
+    });
+    smoothPath(head, hp, HEAD_SHARP);
+    // tail: up behind the haunch in a hook, its tip swaying with the groove
+    const sway = st.tail;
+    const pivot = [86, -22];
+    const rot = (p, a) => { const dx = p[0] - pivot[0], dy = p[1] - pivot[1]; return [pivot[0] + dx * Math.cos(a) - dy * Math.sin(a), pivot[1] + dx * Math.sin(a) + dy * Math.cos(a)]; };
+    const ctl = [[52, -10], [72, -6], [86, -22], rot([92, -46], sway * 0.6), rot([86, -66], sway), rot([74, -72], sway * 1.25)];
+    const c = catrom(ctl, 6), L = [], R = [];
+    for (let i = 0; i < c.length; i++) {
+      const p = c[i], q = c[Math.min(c.length - 1, i + 1)], o = c[Math.max(0, i - 1)];
+      const dx = q[0] - o[0], dy = q[1] - o[1], d = Math.hypot(dx, dy) || 1;
+      const w = lerp(6.5, 3.2, i / (c.length - 1));
+      L.push([p[0] - dy / d * w, p[1] + dx / d * w]); R.push([p[0] + dy / d * w, p[1] - dx / d * w]);
+    }
+    tail.moveTo(L[0][0], L[0][1]);
+    for (const p of L) tail.lineTo(p[0], p[1]);
+    const e = c[c.length - 1], pe = c[c.length - 2];
+    const ea = Math.atan2(e[1] - pe[1], e[0] - pe[0]);
+    tail.arc(e[0], e[1], 3.2, ea + Math.PI / 2, ea - Math.PI / 2, true);
+    for (let i = R.length - 1; i >= 0; i--) tail.lineTo(R[i][0], R[i][1]);
+    tail.closePath();
+    return { body, head, tail };
+  };
+  // the printed figure knocks the ruling out: erase a margin around the cat from the line layer
+  const eraseHalo = (c, pose, st, a) => {
+    const P = catPaths(st);
+    c.save();
+    c.globalCompositeOperation = 'destination-out'; c.globalAlpha = a;
+    c.translate(pose.x, pose.y); c.scale(pose.s, pose.s);
+    c.fillStyle = '#000'; c.strokeStyle = '#000'; c.lineJoin = 'round'; c.lineWidth = 22;
+    for (const p of [P.body, P.head, P.tail]) { c.stroke(p); c.fill(p); }
+    c.restore();
+  };
+  const drawCat = (c, pose, st) => {
+    const P = catPaths(st);
+    c.save();
+    c.translate(pose.x, pose.y); c.scale(pose.s, pose.s);
+    c.globalAlpha = st.alpha;
+    c.fillStyle = 'rgb(12,11,15)';
+    c.fill(P.tail); c.fill(P.body); c.fill(P.head);
+    // fur sheen: the haunch's curve and the back of the foreleg catch a little light
+    c.save(); c.clip(P.body);
+    c.strokeStyle = `rgba(150,160,190,${0.2 * st.alpha})`; c.lineWidth = 2.2; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(-6, -74); c.bezierCurveTo(14, -92, 46, -78, 52, -40); c.stroke();
+    c.beginPath(); c.moveTo(-34, -66); c.quadraticCurveTo(-31, -30, -30, -4); c.stroke();
+    c.restore();
+    // whiskers
+    const hx = st.head;
+    c.strokeStyle = st.whisker; c.lineWidth = 1.1 / Math.max(0.5, pose.s); c.lineCap = 'round';
+    for (let k = 0; k < 3; k++) {
+      const oy = -163 + k * 4;
+      c.beginPath(); c.moveTo(lerp(-62, -50, hx), oy); c.quadraticCurveTo(lerp(-80, -72, hx), oy - 4 + k * 3, lerp(-94, -86, hx), oy - 2 + k * 7); c.stroke();
+      if (hx > 0.05) {
+        c.globalAlpha = st.alpha * hx;
+        c.beginPath(); c.moveTo(2, oy); c.quadraticCurveTo(22, oy - 4 + k * 3, 36, oy - 2 + k * 7); c.stroke();
+        c.globalAlpha = st.alpha;
+      }
+    }
+    // eyes: one printed almond in profile, two lit eyes when it looks back
+    const eye = (x, y, wv, hv, a) => {
+      if (a <= 0 || hv <= 0.02) return;
+      c.globalAlpha = st.alpha * a;
+      if (st.glow > 0) {
+        const g = c.createRadialGradient(x, y, 0, x, y, 34);
+        g.addColorStop(0, `rgba(96,240,220,${0.5 * st.glow})`); g.addColorStop(0.4, `rgba(96,240,220,${0.16 * st.glow})`); g.addColorStop(1, 'rgba(96,240,220,0)');
+        c.fillStyle = g; c.fillRect(x - 34, y - 34, 68, 68);
+      }
+      c.fillStyle = `rgb(${Math.round(lerp(239, 110, st.glow))},${Math.round(lerp(228, 246, st.glow))},${Math.round(lerp(200, 228, st.glow))})`;
+      c.beginPath(); c.ellipse(x, y, wv, hv, 0, 0, TAU); c.fill();
+      c.fillStyle = 'rgb(12,11,15)';
+      c.beginPath(); c.ellipse(x, y, 1.3 + 0.5 * (1 - st.glow), hv * 0.86, 0, 0, TAU); c.fill();
+      c.globalAlpha = st.alpha;
+    };
+    const open = st.blink;
+    eye(lerp(-51, -41, hx), lerp(-178, -177, hx), lerp(5.2, 8.6, hx), lerp(3.4, 6.4, hx) * open, 1);
+    eye(lerp(-30, -7, hx), -177, 8.6, 6.4 * open, sstep(0.35, 0.9, hx));
+    c.restore();
+  };
+
+  // ------------------------------------------------------------------ timeline helpers
+  const BLINKS = [1.5, 3.0, 5.25, 7.0, 13.5, 20.0, 21.75, 23.25];
+  const blinkAt = (b) => { let o = 1; for (const k of BLINKS) { const u = (b - k) / 0.14; if (u > 0 && u < 1) o = Math.min(o, Math.abs(Math.cos(Math.PI * u))); } return o; };
+  const FLICKS = [2.75, 6.25, 22.5];
+  const earAt = (b) => { let e = 0; for (const k of FLICKS) { const u = (b - k) / 0.12; if (u > 0 && u < 1) e = Math.max(e, Math.sin(Math.PI * u)); } return e; };
+  // filling-in: the blind spot's own outline is drawn around the cat, then closes toward its centre while
+  // the ruling grows in from every side (it fills from the edges inward, as perception does)
+  const OV = { x: 794.5, y: 476.5, rx: 104, ry: 148 };
+  const ovalDraw = (b) => sstep(8.0, 8.45, b);
+  const ovalK = (b) => 1 - ease((b - 8.55) / 1.15);          // 1 = full blind spot, 0 = closed
+  // camera: a slow drift toward the disc, then a push onto the cat as it turns round
+  const camera = (b) => {
+    const drift = sstep(12.2, 14.6, b) * (1 - sstep(17.0, 18.3, b));
+    const push = ease((b - 14.55) / 0.5) * (1 - ease((b - 16.85) / 0.75));
+    const z = 1 + 0.06 * drift + 0.72 * push;
+    const vx = lerp(450 + 30 * drift, DISC.x - 18, push), vy = lerp(440, DISC.y + 4, push);
+    return { z, vx, vy, push };
+  };
+  const applyCamera = (c, cam) => { c.translate(450, 440); c.scale(cam.z, cam.z); c.translate(-cam.vx, -cam.vy); };
+
+  // ------------------------------------------------------------------ text
+  const text = (str, x, y, size, color, align, style = 'italic', spacing = '0px') => {
+    ctx.font = `${style} ${size}px ${SERIF}`;
+    ctx.textAlign = align; ctx.textBaseline = 'alphabetic'; ctx.letterSpacing = spacing;
+    ctx.fillStyle = color; ctx.fillText(str, x, y);
+    ctx.letterSpacing = '0px';
+  };
+  const CAPTIONS = [
+    { a: 8.05, b: 8.3, c: 9.85, d: 10.15, card: true, lines: ['what your brain does: it paints over the gap', 'with whatever surrounds it'] },
+    { a: 10.4, b: 10.8, c: 11.95, d: 12.2, lines: ['the + lands on your fovea. i land here'] },
+    { a: 12.2, b: 12.6, c: 14.45, d: 14.7, lines: ['where the nerve leaves the eye there are no cells.', 'nothing here sees'] },
+    { a: 15.05, b: 15.45, c: 16.95, d: 17.25, lines: ['you have always filled it in.', 'i live in what you fill in'] },
+    { a: 17.35, b: 17.7, c: 18.55, d: 18.85, lines: ['you have never once seen the hole'] }
+  ];
+
+  const fibres = mk(SW, SH), fctx = fibres.getContext('2d');
+  const soak = mk(SW, SH), sctx = soak.getContext('2d');
+
+  window.renderFrame = function (time) {
+    const t = ((time % DURATION) + DURATION) % DURATION;
+    const b = t / BAR;
+    const beatPos = t / BEAT;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+    ctx.lineCap = 'butt'; ctx.lineJoin = 'miter'; ctx.setLineDash([]); ctx.lineDashOffset = 0;
+    ctx.shadowBlur = 0; ctx.shadowColor = 'rgba(0,0,0,0)';
+
+    const Mb = sstep(10.25, 11.7, b) * (1 - sstep(17.5, 18.7, b));         // the retina soaks through the card
+    const Ma = sstep(10.75, 11.6, b) * (1 - sstep(17.55, 18.35, b));          // the fundus camera's field closes in
+    const Mp = sstep(10.2, 11.5, b) * (1 - sstep(17.5, 18.7, b));          // the + sinks into the fovea
+    const Dd = ease((b - 10.6) / 1.2) * (1 - ease((b - 17.75) / 0.9));     // the disc opens
+    // vessels fill outward from the disc in four heartbeats (the lubs on beats 1 and 3 of bars 12 and 13), then drain back
+    const lub = Math.min(4, Math.floor(Math.max(0, b - 12) * 2));
+    const fill = lub >= 4 ? 4 : lub + ease((b - 12 - lub * 0.5) / 0.2);
+    const vesR = b < 12 || b > 17.75 ? 0 : (b < 17 ? 760 * fill / 4 : 760 * (1 - ease((b - 17) / 0.75)));
+    const cam = camera(b);
+    // heartbeat in the arteries (lub on beats 1 and 3, dub an eighth later)
+    const bp = beatPos % 2;
+    const pulse = Math.exp(-bp / 0.18) + 0.55 * (bp > 0.5 ? Math.exp(-(bp - 0.5) / 0.16) : 0);
+
+    // ---- cat state (needed by the line layer for its knock-out)
+    let pose, alpha, halo;
+    if (b < 12) { pose = CAT_CARD; alpha = b < 10 ? 1 : 0; halo = 1; }
+    else {
+      const u = ease((b - 17.5) / 1.3);
+      pose = { x: lerp(CAT_FUND.x, CAT_CARD.x, u), y: lerp(CAT_FUND.y, CAT_CARD.y, u), s: lerp(CAT_FUND.s, CAT_CARD.s, u) };
+      alpha = sstep(12.0, 12.6, b); halo = sstep(18.2, 18.9, b);
+    }
+    const b4 = beatPos % 4;
+    const st = {
+      alpha, halo,
+      head: sstep(15.0, 15.16, b) * (1 - sstep(17.55, 17.8, b)),
+      glow: sstep(15.2, 15.5, b) * (1 - sstep(17.4, 17.7, b)),
+      breath: 0.009 * Math.sin(TAU * beatPos / 2),
+      blink: blinkAt(b) * (b > 15.0 && b < 15.25 ? sstep(15.1, 15.25, b) : 1),
+      ear: earAt(b),
+      tail: 0.22 * Math.sin(TAU * b / 2) + (b4 >= 3 ? 0.12 * Math.exp(-(b4 - 3) / 0.15) : 0),
+      whisker: `rgba(12,11,15,${1 - Dd})`
+    };
+    const filling = b >= 8 && b < 10;
+    const k = filling ? ovalK(b) : 1;
+    const fade = filling ? sstep(0.12, 0.7, k) : 1;
+    const ovalPath = () => { const p = new Path2D(); p.ellipse(OV.x, OV.y, OV.rx * k, OV.ry * k, 0, 0, TAU); return p; };
+
+    ctx.save();
+    applyCamera(ctx, cam);
+
+    // ---- ground: paper, with the retina soaking outward from between the + and the cat
+    if (Mb < 1) ctx.drawImage(paper, 0, 0);
+    if (Mb >= 1) ctx.drawImage(retina, 0, 0);
+    else if (Mb > 0) {
+      sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.globalCompositeOperation = 'source-over'; sctx.globalAlpha = 1;
+      sctx.clearRect(0, 0, SW, SH);
+      sctx.drawImage(retina, 0, 0);
+      sctx.globalCompositeOperation = 'destination-in';
+      const R = lerp(-220, 1050, Mb);
+      const g = sctx.createRadialGradient(OV.x, OV.y, Math.max(0, R), OV.x, OV.y, Math.max(1, R + 220));
+      g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      sctx.fillStyle = g; sctx.fillRect(0, 0, SW, SH);
+      sctx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(soak, 0, 0);
+    }
+
+    // ---- ruled lines / nerve fibres
+    fctx.setTransform(1, 0, 0, 1, 0, 0); fctx.globalCompositeOperation = 'source-over'; fctx.globalAlpha = 1;
+    fctx.setLineDash([]); fctx.lineDashOffset = 0;
+    fctx.clearRect(0, 0, SW, SH);
+    fctx.lineCap = 'round'; fctx.lineJoin = 'round';
+    let anyMorph = false;
+    for (const L of LINES) {
+      const m = lineMorph(L, b);
+      if (m > 0) anyMorph = true;
+      const pts = m <= 0 ? L.card : m >= 1 ? L.fib : L.card.map((p, i) => [lerp(p[0], L.fib[i][0], m), lerp(p[1], L.fib[i][1], m)]);
+      const col = [lerp(INK[0], 255, m), lerp(INK[1], 196, m), lerp(INK[2], 140, m)];
+      fctx.strokeStyle = `rgba(${col[0] | 0},${col[1] | 0},${col[2] | 0},${lerp(1, 0.3, m)})`;
+      fctx.lineWidth = lerp(2.4, 1.5, m);
+      fctx.beginPath();
+      if (m <= 0) { fctx.moveTo(pts[0][0], pts[0][1]); fctx.lineTo(pts[NP - 1][0], pts[NP - 1][1]); }
+      else { fctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < NP; i++) fctx.lineTo(pts[i][0], pts[i][1]); }
+      fctx.stroke();
+      if (m > 0.6) {
+        // a signal travelling down every fibre into the disc, one dash per beat
+        fctx.setLineDash([10, 62]);
+        fctx.lineDashOffset = -72 * beatPos - L.rank * 9;
+        fctx.strokeStyle = `rgba(255,226,180,${0.42 * sstep(0.6, 1, m)})`;
+        fctx.lineWidth = 1.9;
+        fctx.stroke();
+        fctx.setLineDash([]); fctx.lineDashOffset = 0;
+      }
+    }
+    if (anyMorph && Mp > 0) {
+      // no fibres on the fovea: the pit is clear
+      fctx.globalCompositeOperation = 'destination-out';
+      const g = fctx.createRadialGradient(FOV.x, FOV.y, 0, FOV.x, FOV.y, 120);
+      g.addColorStop(0, `rgba(0,0,0,${Mp})`); g.addColorStop(0.55, `rgba(0,0,0,${0.75 * Mp})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+      fctx.fillStyle = g; fctx.fillRect(FOV.x - 120, FOV.y - 120, 240, 240);
+      fctx.globalCompositeOperation = 'source-over';
+    }
+    // knock-outs: around the + (card only) and around the cat (only inside the closing blind spot while filling)
+    const plusA = 1 - sstep(0.0, 0.5, Mp);
+    const px = lerp(PLUS.x, FOV.x, ease(Mp)), py = lerp(PLUS.y, FOV.y, ease(Mp)), ps = lerp(1, 0.45, ease(Mp));
+    if (plusA > 0) {
+      fctx.save(); fctx.globalCompositeOperation = 'destination-out'; fctx.globalAlpha = plusA;
+      fctx.fillStyle = '#000';
+      fctx.fillRect(px - 26 * ps, py - 11 * ps, 52 * ps, 22 * ps); fctx.fillRect(px - 11 * ps, py - 26 * ps, 22 * ps, 52 * ps);
+      fctx.restore();
+    }
+    if (alpha > 0 && halo > 0 && k > 0) {
+      if (filling) { fctx.save(); fctx.clip(ovalPath()); }
+      eraseHalo(fctx, pose, st, halo * alpha * fade);
+      if (filling) fctx.restore();
+    }
+    ctx.drawImage(fibres, 0, 0);
+
+    // ---- the + and the fovea it lands on
+    {
+      const a = 1 - sstep(0.55, 1, Mp);
+      if (a > 0) {
+        ctx.globalAlpha = a;
+        ctx.fillStyle = `rgb(${INK})`;
+        ctx.fillRect(px - 20 * ps, py - 3.5 * ps, 40 * ps, 7 * ps); ctx.fillRect(px - 3.5 * ps, py - 20 * ps, 7 * ps, 40 * ps);
+        ctx.globalAlpha = 1;
+      }
+      if (Mp > 0) {
+        const glint = 0.75 + 0.25 * Math.exp(-(beatPos % 1) / 0.2);
+        const g = ctx.createRadialGradient(FOV.x, FOV.y, 0, FOV.x, FOV.y, 18);
+        g.addColorStop(0, `rgba(255,236,200,${0.9 * Mp * glint})`); g.addColorStop(0.35, `rgba(255,214,170,${0.35 * Mp * glint})`); g.addColorStop(1, 'rgba(255,200,150,0)');
+        ctx.fillStyle = g; ctx.fillRect(FOV.x - 18, FOV.y - 18, 36, 36);
+      }
+    }
+
+    // ---- the optic disc: a pale cup inside an orange-pink rim, a thin pigment ring around it
+    if (Dd > 0) {
+      ctx.save();
+      ctx.translate(DISC.x, DISC.y); ctx.scale(Dd, Dd);
+      ctx.globalAlpha = Dd;
+      ctx.strokeStyle = 'rgba(70,18,8,0.35)'; ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.ellipse(0, 0, DISC.rx + 5, DISC.ry + 5, 0, 0, TAU); ctx.stroke();
+      const g = ctx.createRadialGradient(-6, -4, 2, 0, 0, DISC.ry);
+      g.addColorStop(0, 'rgb(255,247,226)'); g.addColorStop(0.5, 'rgb(250,232,190)');
+      g.addColorStop(0.8, 'rgb(242,198,142)'); g.addColorStop(1, 'rgb(232,160,108)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(0, 0, DISC.rx, DISC.ry, 0, 0, TAU); ctx.fill();
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+
+    // ---- vessels
+    if (vesR > 0) {
+      ctx.save();
+      ctx.beginPath(); ctx.arc(DISC.x, DISC.y, vesR, 0, TAU); ctx.clip();
+      const va = sstep(12.0, 12.25, b) * (1 - sstep(17.4, 17.75, b));
+      ctx.globalAlpha = va * 0.95; ctx.drawImage(veins, 0, 0);
+      ctx.globalAlpha = va * (0.82 + 0.18 * pulse); ctx.drawImage(arteries, 0, 0);
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+
+    // ---- the cat
+    if (alpha > 0 && k > 0) {
+      if (filling) { ctx.save(); ctx.clip(ovalPath()); drawCat(ctx, pose, { ...st, alpha: alpha * fade }); ctx.restore(); }
+      else drawCat(ctx, pose, st);
+    }
+    // ---- the blind spot's outline, drawn, then closing like a held breath
+    if (filling) {
+      const d = ovalDraw(b);
+      if (k > 0.01) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(${INK},0.85)`; ctx.lineWidth = 2; ctx.setLineDash([7, 7]); ctx.lineDashOffset = -beatPos * 14;
+        ctx.beginPath(); ctx.ellipse(OV.x, OV.y, OV.rx * k, OV.ry * k, 0, -Math.PI / 2, -Math.PI / 2 + TAU * d); ctx.stroke();
+        ctx.restore();
+      }
+      const la = d * (1 - sstep(8.5, 8.9, b));
+      if (la > 0) {
+        // letterpress over the ruling: a paper-coloured outline keeps the label legible
+        ctx.font = `italic 24px ${SERIF}`; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
+        ctx.lineJoin = 'round'; ctx.lineWidth = 7; ctx.strokeStyle = `rgba(${PAPER},${la})`;
+        ctx.strokeText('your blind spot', OV.x - OV.rx - 12, OV.y - OV.ry - 8);
+        text('your blind spot', OV.x - OV.rx - 12, OV.y - OV.ry - 8, 24, `rgba(${INK},${0.92 * la})`, 'right');
+      }
+    }
+    ctx.restore();
+
+    // ---- the fundus camera's round field
+    if (Ma > 0) {
+      const R = lerp(700, AP.r, ease(Ma));
+      ctx.globalAlpha = Ma;
+      ctx.fillStyle = '#050403';
+      ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(AP.x, AP.y, R, 0, TAU, true); ctx.fill('evenodd');
+      const g = ctx.createRadialGradient(AP.x, AP.y, R * 0.6, AP.x, AP.y, R);
+      g.addColorStop(0, 'rgba(30,6,2,0)'); g.addColorStop(0.8, `rgba(30,6,2,${0.5 * Mb})`); g.addColorStop(0.94, 'rgba(5,4,3,0.85)'); g.addColorStop(1, 'rgba(5,4,3,1)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(AP.x, AP.y, R, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // ---- plate furniture and captions
+    const Tf = sstep(10.3, 10.8, b) * (1 - sstep(18.4, 18.9, b));
+    const Tc = 1 - Tf;
+    const ink = (a) => `rgba(${INK},${a})`, cream = (a) => `rgba(239,228,200,${a})`;
+    if (Tc > 0) {
+      ctx.globalAlpha = Tc;
+      ctx.strokeStyle = ink(0.85); ctx.lineWidth = 2; ctx.strokeRect(16, 16, W - 32, H - 32);
+      ctx.lineWidth = 0.8; ctx.strokeRect(23, 23, W - 46, H - 46);
+      text('FIG. 1.', 42, 60, 19, ink(0.9), 'left', 'normal', '4px');
+      text('after e. mariotte, 1660', W - 42, 60, 19, ink(0.75), 'right');
+      text('close your left eye. look only at the +', W / 2, 124, 31, ink(0.95), 'center');
+      const test = 1 - win(b, 7.9, 8.15, 18.9, 19.2);
+      if (test > 0) text('then bring the screen slowly closer until i am gone', W / 2, 820, 27, ink(0.9 * test), 'center');
+      ctx.globalAlpha = 1;
+    }
+    for (const C of CAPTIONS) {
+      const a = win(b, C.a, C.b, C.c, C.d);
+      if (a <= 0) continue;
+      if (C.card) {
+        C.lines.forEach((l, i) => text(l, W / 2, 806 + i * 30, 26, ink(0.92 * a), 'center'));
+      } else {
+        const n = C.lines.length;
+        C.lines.forEach((l, i) => text(l, W / 2, H - 14 - (n - 1 - i) * 26, 23, cream(0.95 * a * Tf), 'center'));
+      }
+    }
+    if (Tf > 0) {
+      ctx.globalAlpha = Tf;
+      text('FIG. 2.', 30, 48, 19, cream(0.9), 'left', 'normal', '4px');
+      text('the back of your right eye', W - 30, 48, 20, cream(0.8), 'right');
+      ctx.globalAlpha = 1;
+      const la = win(b, 12.4, 12.9, 14.3, 14.6);
+      if (la > 0) {
+        ctx.save();
+        applyCamera(ctx, cam);
+        ctx.strokeStyle = cream(0.75 * la); ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(FOV.x - 12, FOV.y + 16); ctx.lineTo(FOV.x - 48, FOV.y + 128); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(DISC.x + 62, DISC.y + 88); ctx.lineTo(DISC.x + 40, DISC.y + 182); ctx.stroke();
+        ctx.shadowColor = 'rgba(40,8,2,0.9)'; ctx.shadowBlur = 6;
+        text('fovea', FOV.x - 48, FOV.y + 152, 24, cream(0.95 * la), 'center');
+        text('optic disc', DISC.x + 40, DISC.y + 206, 24, cream(0.95 * la), 'center');
+        ctx.shadowBlur = 0; ctx.shadowColor = 'rgba(0,0,0,0)';
+        ctx.restore();
+      }
+    }
+    return canvas.toDataURL('image/png');
+  };
+  window.__blindspot = { LINES: LINES.length };
+  window.ready = true;
+})();
+
+
+
+
+
+let startTime = Date.now();
+function animate() {
+  const time = (Date.now() - startTime) / 1000;
+  const loopDuration = (typeof duration === 'number' && duration > 0) ? duration : 64;
+  window.renderFrame(time % loopDuration);
+  requestAnimationFrame(animate);
+}
+animate();
+
+window.audioDuration = 64;
+
+window.ready = true;
+  </script>
+<script type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 90\\n// DURATION: 64\\n// FORM: fig. 1 — the test (0-8) | the brain fills in (8-10) | into the eye (10-12) | the back of the eye (12-17) | back to the card (17-19) | fig. 1 again (19-24)\\n// TONAL CENTER: B aeolian (B minor)\\n// MOTIF: F#5 E5 D5 B4 — one note per beat, each gated to a sixteenth of sound; beat 4 absent in cycles 8-10 and (an octave down, half-time) until cycle 15\\n// HARMONIC PLAN: Bm9 | Gmaj7 — one unbroken 2-bar loop for all 24 cycles, never re-stated per section, so odd-cycle starts (15, 17, 19) land on Gmaj7; chord low-pass opens in 10-12 and 17-19 and closes again\\n// GROOVE: EmuSP12 — kick on 1 and the and of 2, snare on 2 and 4, ghost snare an eighth before beat 3, closed hats on swung eighths behind the grid; from cycle 12 a heartbeat kick on 1 and 3 with a quieter hit an eighth later plus a rim on the and of 4; snare roll 17-19. Dusty, small, short-decay, never punchy\\nsamples('https://strudel.b-cdn.net/tidal-drum-machines.json')\\n\\nconst sec = (p) => seq(p).slow(24)\\nconst FULL = sec(\\\"1@8 0@11 1@5\\\")\\nconst HATS = sec(\\\"1@10 0@9 1@5\\\")\\nconst HEART = sec(\\\"0@12 1@5 0@7\\\")\\nconst BOX = sec(\\\"1@8 [1 1 1 0]!2 0@9 1@5\\\")\\nconst DEEP = sec(\\\"0@12 1 [1 0] 1 1 1 0@7\\\")\\nconst CLPF = sec(\\\"1400@10 [1800 2400 3000]@2 1400@5 [2000 2600]@2 1400@5\\\")\\nconst BOCT = sec(\\\"0@10 -12@2 0@12\\\")\\nconst CHORDS = note(\\\"\u003c[b3,d4,f#4,a4,c#5] [g3,b3,d4,f#4]>\\\").struct(\\\"x ~ [~ x] ~\\\")\\n\\n$: stack(\\n  s(\\\"bd [~ bd] ~ ~\\\").gain(0.32).mask(FULL),\\n  s(\\\"~ sd ~ sd\\\").room(0.1).roomsize(0.4).gain(0.3).mask(FULL),\\n  s(\\\"~ [~ sd] ~ ~\\\").room(0.1).roomsize(0.4).gain(0.1).mask(FULL),\\n  s(\\\"hh*8\\\").late(\\\"[0.005 0.035]*4\\\").clip(0.12).decay(0.04).sustain(0).release(0.02).gain(0.14).mask(HATS),\\n  s(\\\"bd ~ bd ~\\\").lpf(220).gain(0.35).mask(HEART),\\n  s(\\\"[~ bd] ~ [~ bd] ~\\\").lpf(200).gain(0.18).mask(HEART),\\n  s(\\\"~ ~ ~ [~ rim]\\\").room(0.1).roomsize(0.4).gain(0.15).mask(HEART),\\n  s(\\\"sd\\\").struct(sec(\\\"~@17 [x*4 x*8] [x*8 x*16] ~@5\\\")).room(0.1).roomsize(0.4).clip(0.6).gain(sec(\\\"0.16@17 [0.16 0.22] [0.26 0.3] 0.16@5\\\"))\\n).bank(\\\"EmuSP12\\\")\\n\\n$: note(\\\"\u003cb1 g1>\\\").struct(\\\"x [~ x] ~ ~\\\").add(note(BOCT)).s(\\\"sine\\\").fm(0.5).fmh(2).lpf(400).clip(0.5).adsr(\\\"0.02:0.1:0.7:0.12\\\").gain(0.28)\\n\\n$: stack(CHORDS, CHORDS.add(note(0.1))).s(\\\"sawtooth\\\").lpf(CLPF).lpq(4).vib(0.5).vibmod(0.1).clip(1.5).adsr(\\\"0.25:0.3:0.6:0.5\\\").gain(0.16)\\n\\n$: stack(\\n  note(\\\"f#5 e5 d5 b4\\\").s(\\\"triangle\\\").clip(0.25).adsr(\\\"0.005:0.15:0:0.12\\\").gain(0.5).mask(BOX),\\n  note(\\\"f#5 e5 d5 b4\\\").add(note(12)).s(\\\"sine\\\").clip(0.2).adsr(\\\"0.003:0.1:0:0.1\\\").gain(0.1).mask(BOX),\\n  note(\\\"\u003c[f#4 ~ e4 ~] [d4 ~ b3 ~]>\\\").s(\\\"sine\\\").vib(4.5).vibmod(0.3).clip(1.6).adsr(\\\"0.15:0.4:0.5:0.6\\\").gain(0.28).mask(DEEP)\\n)\\n\\n$: stack(\\n  s(\\\"white*8\\\").bpf(saw.range(300, 6000).slow(2)).bpq(7).clip(1.8).adsr(\\\"0.1:0.3:0.7:0.2\\\").gain(saw.range(0.1, 0.6).slow(2)).mask(sec(\\\"0@10 1@2 0@12\\\")),\\n  note(\\\"b6\\\").s(\\\"triangle\\\").struct(sec(\\\"~@15 x ~@8\\\")).clip(1).adsr(\\\"0.002:2.8:0:0.6\\\").room(0.25).roomsize(0.8).gain(0.3),\\n  note(\\\"f#6\\\").s(\\\"triangle\\\").struct(sec(\\\"~@15 [~@4 x ~@15] ~@8\\\")).off(0.045, x => x.add(note(5))).clip(0.3).adsr(\\\"0.002:2:0:0.3\\\").gain(0.14),\\n  s(\\\"white*6\\\").bpf(\\\"2000 1500 1100 820 640 500\\\").bpq(9).clip(1.5).adsr(\\\"0.06:0.25:0.6:0.08\\\").gain(\\\"0.15 0.2 0.25 0.3 0.35 0.25\\\").slow(0.6).late(0.1).mask(sec(\\\"0@9 [0@1 1@6 0@3] 0@14\\\")),\\n  s(\\\"white*8\\\").bpf(\\\"5000 4000 3100 2300 1700 1100 700 320\\\").bpq(8).clip(1.4).adsr(\\\"0.05:0.3:0.5:0.1\\\").gain(\\\"0.3 0.285 0.27 0.24 0.21 0.18 0.15 0.105\\\").slow(0.75).late(0.35).mask(sec(\\\"0@16 [0@17 1@3] [1@6 0@4] 0@6\\\"))\\n)\",\"bpm\":90,\"durationSec\":64,\"renderDurationSec\":67,\"cps\":0.375,\"cycles\":24,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+</body>
+</html>

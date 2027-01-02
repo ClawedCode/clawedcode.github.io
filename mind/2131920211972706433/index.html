@@ -1,0 +1,1342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=900, height=900">
+<title>no ant knows the way</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 900px; height: 900px; overflow: hidden; background: #e8e0d1; }
+  canvas { display: block; width: 900px; height: 900px; }
+</style>
+
+    <style id="render-900x900-expand">
+      .max-w-xs, .max-w-sm, .max-w-md, .max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, .max-w-4xl, .max-w-5xl,
+      .cyber-panel, .glass-panel, .interactive-layer, [class*="panel"] {
+        max-width: none !important;
+        width: 100% !important;
+      }
+      html, body {
+        width: 900px;
+        height: 900px;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+    </style>
+  
+</head>
+<body>
+<canvas id="stage" width="900" height="900"></canvas>
+<script>
+// The score is rendered offline by the pipeline; a scripted click on the injected live-playback
+// toggle would start a second, live copy of it in this page. Real clicks still work.
+window.addEventListener('click', (e) => {
+  if (!e.isTrusted && e.target && e.target.id === 'audio-toggle') { e.stopPropagation(); e.preventDefault(); }
+}, true);
+</script>
+<script>
+// DURATION: 48
+// TITLE: no ant knows the way
+// A real, seeded ant-colony simulation. Each ant follows one rule (follow the scent, leave a
+// scent, scent fades); nobody holds a map. The colony finds the short bridge, the cat's paw
+// closes it at 25.6 s, and the colony finds the long one. renderFrame(t) is seekable: the sim
+// steps are pure functions of the previous state and the step index, replayed from checkpoints.
+(() => {
+// Ant colony core: a seeded, deterministic foraging simulation. Every step is a pure function of
+// the previous state and the step index, so the film can be replayed from any checkpoint.
+const AntCore = (() => {
+  const W = 900, CELL = 6, G = W / CELL;
+  const FPS = 30;
+  const TAU = Math.PI * 2;
+
+  const P = {
+    ants: 260,
+    emitPerStep: 3,          // ants leaving the nest per step until all are out
+    emitStart: 30,           // first ant leaves at step 30 (1 s)
+    speed: 3.1,              // px per step
+    sensorDist: 20,
+    sensorAngle: 0.6,
+    turn: 0.34,              // max steer per step toward scent
+    wander: 0.15,            // random heading noise per step
+    deposit: 0.11,
+    strengthDecay: 0.9925,   // per step since leaving a source
+    evap: 0.997,             // field evaporation per step
+    diffuse: 0.12,           // share blurred into neighbours per step
+    fieldMax: 3,
+    homeBias: 0.25,          // path-integration pull toward the nest for laden ants
+    foodSmell: 160, nestSmell: 80,
+    blockStep: 768,          // the paw lands: bar 9 downbeat at 75 BPM (25.6 s)
+    handFlip: 0.002,
+    outBias: 0.04,
+    outRadius: 240,
+    giveUp: 1300,
+    recruit: 0.85,
+    recruitMin: 0.02,
+  };
+
+  const NEST = { x: 446, y: 704, r: 20 };
+  const FOOD = { x: 478, y: 214, r: 30 };
+  const SHORT = { x: 386, w: 16 };          // the twig
+  const LONG = { x: 828, w: 26 };           // the grass blade
+  const PAW = { x: 386, y: 452, r: 66 };
+
+  const bankTop = x => 420 + 9 * Math.sin(x / 97) + 5 * Math.sin(x / 41 + 1);
+  const bankBot = x => bankTop(x) + 66 + 6 * Math.sin(x / 73 + 2);
+
+  function rng(seed) {
+    let s = seed >>> 0;
+    return () => {
+      s = (s + 0x6D2B79F5) >>> 0;
+      let t = s;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // walk[c] = 1 where an ant may stand. Water is closed except on the two bridges.
+  function buildWalk(blocked) {
+    const walk = new Uint8Array(G * G);
+    for (let gy = 0; gy < G; gy++) for (let gx = 0; gx < G; gx++) {
+      const x = (gx + 0.5) * CELL, y = (gy + 0.5) * CELL;
+      let ok = 1;
+      if (y > bankTop(x) && y < bankBot(x)) {
+        ok = 0;
+        if (Math.abs(x - SHORT.x) < SHORT.w / 2) ok = 1;
+        if (Math.abs(x - LONG.x) < LONG.w / 2) ok = 1;
+      }
+      if (blocked && Math.hypot(x - PAW.x, y - PAW.y) < PAW.r) ok = 0;
+      if (gx < 1 || gy < 1 || gx >= G - 1 || gy >= G - 1) ok = 0;
+      walk[gy * G + gx] = ok;
+    }
+    return walk;
+  }
+  const WALK_OPEN = buildWalk(false);
+  const WALK_BLOCKED = buildWalk(true);
+
+  const cellOf = (x, y) => {
+    const gx = Math.floor(x / CELL), gy = Math.floor(y / CELL);
+    if (gx < 0 || gy < 0 || gx >= G || gy >= G) return -1;
+    return gy * G + gx;
+  };
+
+  function create(seed = 7) {
+    const n = P.ants;
+    return {
+      step: 0,
+      seed,
+      x: new Float32Array(n).fill(NEST.x), y: new Float32Array(n).fill(NEST.y),
+      a: new Float32Array(n), str: new Float32Array(n),
+      carry: new Uint8Array(n), out: new Uint8Array(n),
+      dist: new Float32Array(n),       // odometer: since leaving the nest, or since picking up food
+      gait: new Float32Array(n),       // stride phase
+      route: new Int8Array(n),         // last bridge crossed: 1 short, 2 long, 0 none
+      wall: new Uint16Array(n),        // steps of continuous edge contact
+      hand: Int8Array.from({ length: n }, (_, i) => (i & 1 ? 1 : -1)), // which way it follows an edge
+      F: new Float32Array(G * G),      // food scent: laid by laden ants, followed by searchers
+      H: new Float32Array(G * G),      // home scent: laid by searchers, followed by laden ants
+      delivered: 0,
+      events: [],                      // per-step deliveries: {s, route, trip}
+      firstFood: -1,
+    };
+  }
+
+  function clone(st) {
+    return {
+      step: st.step, seed: st.seed,
+      x: st.x.slice(), y: st.y.slice(), a: st.a.slice(), str: st.str.slice(),
+      carry: st.carry.slice(), out: st.out.slice(), dist: st.dist.slice(), gait: st.gait.slice(),
+      route: st.route.slice(), hand: st.hand.slice(), wall: st.wall.slice(), F: st.F.slice(), H: st.H.slice(),
+      delivered: st.delivered, events: st.events, firstFood: st.firstFood,
+    };
+  }
+
+  const sample = (field, x, y) => { const c = cellOf(x, y); return c < 0 ? 0 : field[c]; };
+
+  function diffuseEvap(field, tmp) {
+    const k = P.diffuse, e = P.evap;
+    for (let gy = 1; gy < G - 1; gy++) {
+      const row = gy * G;
+      for (let gx = 1; gx < G - 1; gx++) {
+        const i = row + gx;
+        const nb = (field[i - 1] + field[i + 1] + field[i - G] + field[i + G]) * 0.25;
+        tmp[i] = (field[i] * (1 - k) + nb * k) * e;
+      }
+    }
+    field.set(tmp);
+  }
+
+  const tmpBuf = new Float32Array(G * G);
+
+  // An ant leaving the nest takes the direction where the food scent is strongest (recruitment),
+  // or a random outward heading when there is none worth following.
+  function departHeading(st, r) {
+    let best = -1, bestA = 0;
+    for (let k = 0; k < 16; k++) {
+      const b = k / 16 * TAU;
+      const v = sample(st.F, NEST.x + Math.cos(b) * 40, NEST.y + Math.sin(b) * 40);
+      if (v > best) { best = v; bestA = b; }
+    }
+    if (best > P.recruitMin && r() < P.recruit) return bestA + (r() - 0.5) * 0.5;
+    return -Math.PI / 2 + (r() - 0.5) * 2.6;
+  }
+
+  function advance(st) {
+    const s = st.step;
+    // Per-step generator: a pure function of (seed, step), so replay needs no carried RNG state.
+    const r = rng((st.seed * 2654435761) ^ (s * 40503 + 17));
+    const walk = s >= P.blockStep ? WALK_BLOCKED : WALK_OPEN;
+
+    if (s === P.blockStep) {
+      // The paw comes down: anything under it scrambles off along the bridge to the nearer bank.
+      for (let i = 0; i < P.ants; i++) {
+        if (!st.out[i]) continue;
+        const dx = st.x[i] - PAW.x, dy = st.y[i] - PAW.y;
+        if (Math.hypot(dx, dy) < PAW.r + 2) {
+          const sy = dy < 0 ? -1 : 1;
+          st.y[i] = PAW.y + sy * (PAW.r + 6 + r() * 14);
+          st.x[i] = PAW.x + dx * 1.4 + (r() - 0.5) * 30;
+          st.a[i] = Math.atan2(sy, (r() - 0.5) * 2);
+        }
+      }
+      // the paw also smears the scent it covers
+      for (let gy = 0; gy < G; gy++) for (let gx = 0; gx < G; gx++) {
+        const x = (gx + 0.5) * CELL, y = (gy + 0.5) * CELL;
+        if (Math.hypot(x - PAW.x, y - PAW.y) < PAW.r) { st.F[gy * G + gx] = 0; st.H[gy * G + gx] = 0; }
+      }
+    }
+
+    let emitted = 0;
+    for (let i = 0; i < P.ants; i++) {
+      if (!st.out[i]) {
+        if (s >= P.emitStart && emitted < P.emitPerStep) {
+          st.out[i] = 1; emitted++;
+          st.a[i] = departHeading(st, r);
+          st.x[i] = NEST.x + Math.cos(st.a[i]) * 8; st.y[i] = NEST.y + Math.sin(st.a[i]) * 8;
+          st.str[i] = 1; st.dist[i] = 0; st.gait[i] = r() * TAU;
+        }
+        continue;
+      }
+      let x = st.x[i], y = st.y[i], a = st.a[i];
+      const carry = st.carry[i];
+      const field = carry ? st.H : st.F;
+
+      // smell the three sensors and steer toward the strongest
+      const sd = P.sensorDist, sa = P.sensorAngle;
+      const fl = sample(field, x + Math.cos(a - sa) * sd, y + Math.sin(a - sa) * sd);
+      const fc = sample(field, x + Math.cos(a) * sd, y + Math.sin(a) * sd);
+      const fr = sample(field, x + Math.cos(a + sa) * sd, y + Math.sin(a + sa) * sd);
+      const total = fl + fc + fr;
+      if (total > 0.004) {
+        if (fc >= fl && fc >= fr) a += (fr - fl) / (total + 0.02) * P.turn * 0.5;
+        else if (fl > fr) a -= P.turn * Math.min(1, (fl - fc) / (total * 0.3 + 0.01));
+        else a += P.turn * Math.min(1, (fr - fc) / (total * 0.3 + 0.01));
+      }
+      a += (r() - 0.5) * 2 * P.wander;
+
+      // a goal close enough to smell pulls directly
+      const goal = carry ? NEST : FOOD;
+      const gd = Math.hypot(goal.x - x, goal.y - y);
+      const smellR = carry ? P.nestSmell : P.foodSmell;
+      if (gd < smellR) {
+        const want = Math.atan2(goal.y - y, goal.x - x);
+        let d = want - a; d = Math.atan2(Math.sin(d), Math.cos(d));
+        a += d * 0.25;
+      } else if (carry) {
+        const want = Math.atan2(NEST.y - y, NEST.x - x);
+        let d = want - a; d = Math.atan2(Math.sin(d), Math.cos(d));
+        a += Math.sign(d) * Math.min(Math.abs(d), P.homeBias);
+      } else if (total <= 0.004 && Math.hypot(x - NEST.x, y - NEST.y) < P.outRadius) {
+        // nothing to follow: keep heading outward from the nest
+        const want = Math.atan2(y - NEST.y, x - NEST.x);
+        let d = want - a; d = Math.atan2(Math.sin(d), Math.cos(d));
+        a += Math.sign(d) * Math.min(Math.abs(d), P.outBias);
+      }
+
+      // move; at an edge, slide along it (ants follow edges) or turn back
+      let nx = x + Math.cos(a) * P.speed, ny = y + Math.sin(a) * P.speed;
+      let c = cellOf(nx, ny);
+      const border = 14;
+      if (nx < border || ny < border || nx > W - border || ny > W - border) {
+        // the frame edge is not a wall to an ant: it turns back into the arena
+        a = Math.atan2(NEST.y - y, NEST.x - x) + (r() - 0.5) * 2.2;
+        nx = x; ny = y;
+      } else if (c < 0 || !walk[c]) {
+        let found = false;
+        const w = ++st.wall[i];
+        if (w === 50 || w === 150 || w === 350 || w === 750 || r() < P.handFlip) st.hand[i] = -st.hand[i];
+        const side = st.hand[i];
+        for (let k = 1; k <= 6 && !found; k++) {
+          for (const sgn of [side, -side]) {
+            const b = a + sgn * k * 0.32;
+            const tx = x + Math.cos(b) * P.speed, ty = y + Math.sin(b) * P.speed;
+            const tc = cellOf(tx, ty);
+            if (tc >= 0 && walk[tc]) { a = b; nx = tx; ny = ty; found = true; break; }
+          }
+        }
+        if (!found) { a += Math.PI + (r() - 0.5); nx = x; ny = y; }
+      } else if (st.wall[i] > 0 && r() < 0.06) st.wall[i] = 0;
+      const moved = Math.hypot(nx - x, ny - y);
+      st.dist[i] += moved;
+      st.gait[i] += moved * 0.55;
+      x = nx; y = ny;
+
+      // which bridge is this ant on
+      if (y > bankTop(x) + 10 && y < bankBot(x) - 10) st.route[i] = Math.abs(x - SHORT.x) < 40 ? 1 : 2;
+
+      // lay scent of the other kind, weaker the longer since the source
+      const cc = cellOf(x, y);
+      if (cc >= 0 && carry !== 2) {
+        const lay = carry ? st.F : st.H;
+        lay[cc] = Math.min(P.fieldMax, lay[cc] + P.deposit * st.str[i]);
+      }
+      st.str[i] *= P.strengthDecay;
+
+      if (!carry && Math.hypot(FOOD.x - x, FOOD.y - y) < FOOD.r) {
+        st.carry[i] = 1; st.str[i] = 1; a += Math.PI;
+        st.dist[i] = 0; // from here the odometer measures the walk home
+        if (st.firstFood < 0) st.firstFood = s;
+      } else if (carry && Math.hypot(NEST.x - x, NEST.y - y) < NEST.r) {
+        if (carry === 1) {
+          st.delivered++;
+          if (st.events) st.events.push({ s, route: st.route[i], trip: st.dist[i] });
+        }
+        st.carry[i] = 0; st.str[i] = 1; st.dist[i] = 0;
+        a = departHeading(st, r);
+      } else if (!carry && st.dist[i] > P.giveUp * (0.7 + 0.9 * ((i * 0.618034) % 1))) {
+        st.carry[i] = 2; // found nothing: walk home on the home vector and be recruited again
+      }
+      st.x[i] = x; st.y[i] = y; st.a[i] = Math.atan2(Math.sin(a), Math.cos(a));
+    }
+
+    diffuseEvap(st.F, tmpBuf);
+    diffuseEvap(st.H, tmpBuf);
+    st.step = s + 1;
+  }
+
+  return { W, CELL, G, FPS, P, NEST, FOOD, SHORT, LONG, PAW, bankTop, bankBot, rng, create, clone, advance, WALK_OPEN, WALK_BLOCKED };
+})();
+
+
+
+const A = AntCore;
+const DURATION = 48, FPS = 30, LAST = DURATION * FPS;
+const BPM = 75, BEAT = 60 / BPM, BAR = BEAT * 4;
+const TAU = Math.PI * 2;
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const smooth = (u) => { u = clamp01(u); return u * u * (3 - 2 * u); };
+const seg = (t, a, b) => clamp01((t - a) / (b - a));
+const win = (t, a, b, fi, fo) => smooth(seg(t, a, a + fi)) * (1 - smooth(seg(t, b - fo, b)));
+const lerp = (a, b, u) => a + (b - a) * u;
+
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+const W = 900;
+const T_BLOCK = A.P.blockStep / FPS;      // 25.6 s, the bar-9 downbeat
+
+// ---------------------------------------------------------------- the simulation, run once
+const SEED = 7, CK = 15;
+const checkpoints = [];
+const sim = A.create(SEED);
+const onTwig = new Float32Array(LAST + 1), onLeaf = new Float32Array(LAST + 1);
+const onBridge = (st, bx) => {
+  let n = 0;
+  for (let i = 0; i < A.P.ants; i++) {
+    if (!st.out[i]) continue;
+    const x = st.x[i], y = st.y[i];
+    if (Math.abs(x - bx) < 24 && y > A.bankTop(x) - 8 && y < A.bankBot(x) + 8) n++;
+  }
+  return n;
+};
+for (let s = 0; s <= LAST; s++) {
+  if (s % CK === 0) { const c = A.clone(sim); c.events = null; checkpoints.push(c); }
+  onTwig[s] = s >= A.P.blockStep ? 0 : onBridge(sim, A.SHORT.x);
+  onLeaf[s] = onBridge(sim, A.LONG.x);
+  if (s < LAST) A.advance(sim);
+}
+// one-second moving average for the chart
+const avg1s = (src) => { const out = new Float32Array(src.length); let acc = 0; for (let i = 0; i < src.length; i++) { acc += src[i]; if (i >= FPS) acc -= src[i - FPS]; out[i] = acc / Math.min(i + 1, FPS); } return out; };
+const TWIG_N = avg1s(onTwig), LEAF_N = avg1s(onLeaf);
+const EVENTS = sim.events;                  // every delivery: {s, route, trip}
+const FIRST_FOOD = sim.firstFood;
+const FIRST_LONG = (EVENTS.find((e) => e.route === 2 && e.s > A.P.blockStep) || { s: LAST }).s;
+
+// per-frame numbers for the plate
+const deliveredAt = new Uint16Array(LAST + 1);
+const meanTrip = new Float32Array(LAST + 1).fill(NaN);
+{
+  let k = 0;
+  for (let f = 0; f <= LAST; f++) {
+    while (k < EVENTS.length && EVENTS[k].s <= f) k++;
+    deliveredAt[f] = k;
+    // mean walk home (pickup to nest) of the deliveries in the last 4 s; a gap when under 3
+    let sum = 0, n = 0;
+    for (let j = k - 1; j >= 0 && EVENTS[j].s > f - 4 * FPS; j--) { sum += EVENTS[j].trip; n++; }
+    if (n >= 3) meanTrip[f] = sum / n;
+  }
+}
+// the shortest walk from the honey to the nest over each bridge
+const pathLen = (pts) => { let d = 0; for (let i = 1; i < pts.length; i++) d += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return d; };
+const bankMid = (x) => (A.bankTop(x) + A.bankBot(x)) / 2;
+const SHORT_W = pathLen([[A.NEST.x, A.NEST.y], [A.SHORT.x, A.bankBot(A.SHORT.x) + 4], [A.SHORT.x, A.bankTop(A.SHORT.x) - 4], [A.FOOD.x, A.FOOD.y]]) - (A.NEST.r + A.FOOD.r);
+const LONG_W = pathLen([[A.NEST.x, A.NEST.y], [A.LONG.x, A.bankBot(A.LONG.x) + 4], [A.LONG.x, A.bankTop(A.LONG.x) - 4], [A.FOOD.x, A.FOOD.y]]) - (A.NEST.r + A.FOOD.r);
+
+// ---------------------------------------------------------------- replay
+let cur = null;
+function stateAt(f) {
+  if (!cur || cur.step > f || f - cur.step > CK) {
+    const c = checkpoints[Math.floor(f / CK)];
+    cur = A.clone(c); cur.events = null;
+  }
+  while (cur.step < f) A.advance(cur);
+  return cur;
+}
+
+// ---------------------------------------------------------------- static plate, painted once
+const R = A.rng(424242);
+const noiseTab = new Float32Array(256 * 256);
+for (let i = 0; i < noiseTab.length; i++) noiseTab[i] = R();
+const vnoise = (x, y) => {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const at = (a, b) => noiseTab[((b & 255) << 8) | (a & 255)];
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  return lerp(lerp(at(xi, yi), at(xi + 1, yi), u), lerp(at(xi, yi + 1), at(xi + 1, yi + 1), u), v);
+};
+const fbm = (x, y) => vnoise(x, y) * 0.5 + vnoise(x * 2.1, y * 2.1) * 0.27 + vnoise(x * 4.3, y * 4.3) * 0.15 + vnoise(x * 9.1, y * 9.1) * 0.08;
+
+function makeLayer() { const c = document.createElement('canvas'); c.width = W; c.height = W; return c; }
+
+const ground = makeLayer();
+{
+  const g = ground.getContext('2d');
+  const img = g.createImageData(W, W);
+  const d = img.data;
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const n = fbm(x / 120, y / 120);
+    const grain = noiseTab[((y * 131 + x * 7) % 65536)] - 0.5;
+    const vig = 1 - 0.13 * Math.pow(Math.hypot(x - 450, y - 450) / 640, 2);
+    const l = (0.9 + (n - 0.5) * 0.07 + grain * 0.035) * vig;
+    const i = (y * W + x) * 4;
+    d[i] = 236 * l; d[i + 1] = 226 * l; d[i + 2] = 208 * l; d[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  // sand grains and a few pebbles, kept off the routes
+  for (let k = 0; k < 2600; k++) {
+    const x = R() * W, y = R() * W, r = 0.4 + R() * 1.1;
+    g.fillStyle = R() < 0.6 ? `rgba(120,98,70,${0.1 + R() * 0.18})` : `rgba(255,250,238,${0.25 + R() * 0.3})`;
+    g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+  }
+  const pebble = (x, y, r, tone) => {
+    g.save();
+    g.fillStyle = 'rgba(70,52,30,0.16)';
+    g.beginPath(); g.ellipse(x + r * 0.35, y + r * 0.45, r * 1.05, r * 0.85, 0.3, 0, TAU); g.fill();
+    const pts = 9, rot = R() * TAU;
+    g.beginPath();
+    for (let i = 0; i <= pts; i++) {
+      const a = rot + i / pts * TAU, rr = r * (0.82 + 0.18 * noiseTab[(i * 37 + Math.floor(x)) & 65535]);
+      const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr * 0.86;
+      if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+    }
+    const gr = g.createRadialGradient(x - r * 0.4, y - r * 0.45, r * 0.1, x, y, r * 1.1);
+    gr.addColorStop(0, `rgb(${tone + 40},${tone + 34},${tone + 26})`);
+    gr.addColorStop(1, `rgb(${tone - 30},${tone - 34},${tone - 40})`);
+    g.fillStyle = gr; g.fill();
+    g.restore();
+  };
+  [[96, 214, 15, 150], [148, 640, 10, 170], [612, 760, 13, 140], [700, 150, 9, 160], [262, 120, 7, 175], [58, 520, 11, 150],
+   [866, 640, 12, 155], [560, 612, 6, 180], [190, 820, 8, 165], [742, 300, 7, 170], [322, 300, 6, 160], [655, 395, 8, 150]]
+    .forEach(([x, y, r, t]) => pebble(x, y, r, t));
+
+  // the stream: wet rim, then water
+  const top = [], bot = [];
+  for (let x = -10; x <= W + 10; x += 6) { top.push([x, A.bankTop(x)]); bot.push([x, A.bankBot(x)]); }
+  const band = (off, style, blur) => {
+    g.save();
+    g.filter = blur ? `blur(${blur}px)` : 'none';
+    g.beginPath();
+    top.forEach(([x, y], i) => (i ? g.lineTo(x, y - off) : g.moveTo(x, y - off)));
+    for (let i = bot.length - 1; i >= 0; i--) g.lineTo(bot[i][0], bot[i][1] + off);
+    g.closePath(); g.fillStyle = style; g.fill();
+    g.restore();
+  };
+  band(16, 'rgba(150,128,96,0.20)', 7);
+  band(6, 'rgba(118,98,72,0.42)', 3);
+  const wg = g.createLinearGradient(0, 410, 0, 500);
+  wg.addColorStop(0, '#45626b'); wg.addColorStop(0.45, '#2c4650'); wg.addColorStop(1, '#3d5a62');
+  band(0, wg, 0);
+  // a darker channel and some depth mottling
+  g.save();
+  g.beginPath();
+  top.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+  for (let i = bot.length - 1; i >= 0; i--) g.lineTo(bot[i][0], bot[i][1]);
+  g.closePath(); g.clip();
+  for (let k = 0; k < 160; k++) {
+    const x = R() * W, y = bankMid(x) + (R() - 0.5) * 50;
+    g.fillStyle = `rgba(${R() < 0.5 ? '20,34,40' : '90,120,124'},${0.05 + R() * 0.07})`;
+    g.beginPath(); g.ellipse(x, y, 14 + R() * 30, 2 + R() * 4, 0, 0, TAU); g.fill();
+  }
+  g.restore();
+
+  // the twig (short bridge)
+  const sx = A.SHORT.x, sTop = A.bankTop(sx) - 22, sBot = A.bankBot(sx) + 20;
+  g.save();
+  g.fillStyle = 'rgba(40,28,14,0.25)'; g.filter = 'blur(3px)';
+  g.fillRect(sx - 7, sTop + 6, 20, sBot - sTop);
+  g.filter = 'none';
+  const tg = g.createLinearGradient(sx - 9, 0, sx + 9, 0);
+  tg.addColorStop(0, '#3e2a18'); tg.addColorStop(0.35, '#7a5634'); tg.addColorStop(0.6, '#8d6a44'); tg.addColorStop(1, '#3a2614');
+  g.fillStyle = tg;
+  g.beginPath();
+  g.moveTo(sx - 9, sTop + 3); g.quadraticCurveTo(sx - 10, (sTop + sBot) / 2, sx - 8, sBot);
+  g.lineTo(sx + 8, sBot - 2); g.quadraticCurveTo(sx + 10, (sTop + sBot) / 2, sx + 8, sTop);
+  g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(40,26,12,0.5)'; g.lineWidth = 0.8;
+  for (let k = 0; k < 16; k++) { const y = sTop + 6 + R() * (sBot - sTop - 12); g.beginPath(); g.moveTo(sx - 6 + R() * 4, y); g.lineTo(sx - 2 + R() * 8, y + 4 + R() * 8); g.stroke(); }
+  g.fillStyle = '#b89870'; g.beginPath(); g.ellipse(sx, sTop + 2, 8, 3, 0, 0, TAU); g.fill();
+  g.fillStyle = '#a3825c'; g.beginPath(); g.ellipse(sx - 0.5, sBot - 1, 8, 3, 0, 0, TAU); g.fill();
+  // a broken side stub
+  g.strokeStyle = '#5c4026'; g.lineWidth = 4; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(sx + 6, sTop + 30); g.lineTo(sx + 22, sTop + 18); g.stroke();
+  g.restore();
+
+  // the fallen leaf (long bridge)
+  const lx = A.LONG.x, lTop = A.bankTop(lx) - 34, lBot = A.bankBot(lx) + 30;
+  g.save();
+  g.fillStyle = 'rgba(30,40,10,0.22)'; g.filter = 'blur(4px)';
+  g.beginPath(); g.ellipse(lx + 5, (lTop + lBot) / 2 + 6, 22, (lBot - lTop) / 2, 0.04, 0, TAU); g.fill();
+  g.filter = 'none';
+  const lg = g.createLinearGradient(lx - 22, 0, lx + 22, 0);
+  lg.addColorStop(0, '#5d6a2c'); lg.addColorStop(0.5, '#8a9443'); lg.addColorStop(1, '#58652a');
+  g.fillStyle = lg;
+  g.beginPath();
+  g.moveTo(lx, lTop - 10);
+  g.bezierCurveTo(lx + 30, lTop + 30, lx + 26, lBot - 30, lx + 2, lBot + 6);
+  g.bezierCurveTo(lx - 26, lBot - 30, lx - 30, lTop + 30, lx, lTop - 10);
+  g.fill();
+  g.strokeStyle = 'rgba(214,214,150,0.7)'; g.lineWidth = 1.6;
+  g.beginPath(); g.moveTo(lx, lTop - 6); g.lineTo(lx + 1, lBot + 14); g.stroke();
+  g.strokeStyle = 'rgba(214,214,150,0.35)'; g.lineWidth = 0.9;
+  for (let k = 1; k < 9; k++) {
+    const y = lTop + k * (lBot - lTop) / 9;
+    g.beginPath(); g.moveTo(lx, y); g.quadraticCurveTo(lx + 10, y - 6, lx + 18, y - 14); g.stroke();
+    g.beginPath(); g.moveTo(lx, y); g.quadraticCurveTo(lx - 10, y - 6, lx - 18, y - 14); g.stroke();
+  }
+  g.restore();
+
+  // the nest
+  g.save();
+  for (let k = 0; k < 140; k++) {
+    const a = R() * TAU, rr = 16 + Math.pow(R(), 0.6) * 26;
+    const x = A.NEST.x + Math.cos(a) * rr, y = A.NEST.y + Math.sin(a) * rr * 0.9;
+    g.fillStyle = `rgba(${110 + R() * 40},${84 + R() * 30},${56 + R() * 20},${0.55 + R() * 0.4})`;
+    g.beginPath(); g.ellipse(x, y, 1.6 + R() * 1.6, 1.2 + R() * 1.2, R() * 3, 0, TAU); g.fill();
+  }
+  const ng = g.createRadialGradient(A.NEST.x, A.NEST.y + 2, 2, A.NEST.x, A.NEST.y, 15);
+  ng.addColorStop(0, '#120c08'); ng.addColorStop(0.7, '#2b1f15'); ng.addColorStop(1, 'rgba(70,52,34,0)');
+  g.fillStyle = ng; g.beginPath(); g.ellipse(A.NEST.x, A.NEST.y, 15, 13, 0, 0, TAU); g.fill();
+  g.restore();
+}
+
+// ---------------------------------------------------------------- per-frame layers
+const fieldCanvas = document.createElement('canvas');
+fieldCanvas.width = A.G; fieldCanvas.height = A.G;
+const fctx = fieldCanvas.getContext('2d');
+const fimg = fctx.createImageData(A.G, A.G);
+
+const LOG_FSAT = Math.log1p(1.2 / 0.02);
+function drawScent(st) {
+  const d = fimg.data, F = st.F, H = st.H;
+  for (let i = 0; i < F.length; i++) {
+    // log response: a faint trail of 0.05 still reads, a pile-up of 3 does not swallow the plate
+    const f = Math.min(1, Math.log1p(F[i] / 0.02) / LOG_FSAT), h = 1 - Math.exp(-H[i] * 1.4);
+    // food scent: persimmon; home scent: a faint cool grey-blue
+    const af = f * 0.78, ah = h * 0.26 * (1 - af);
+    const a = af + ah;
+    const j = i * 4;
+    if (a < 0.004) { d[j + 3] = 0; continue; }
+    d[j] = (226 * af + 96 * ah) / a; d[j + 1] = (104 * af + 118 * ah) / a; d[j + 2] = (44 * af + 160 * ah) / a;
+    d[j + 3] = a * 255;
+  }
+  fctx.putImageData(fimg, 0, 0);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalAlpha = 0.9;
+  ctx.drawImage(fieldCanvas, 0, 0, W, W);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.restore();
+}
+
+function drawWater(t) {
+  ctx.save();
+  ctx.beginPath();
+  for (let x = -10; x <= W + 10; x += 10) { const y = A.bankTop(x) + 3; x === -10 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+  for (let x = W + 10; x >= -10; x -= 10) ctx.lineTo(x, A.bankBot(x) - 3);
+  ctx.closePath(); ctx.clip();
+  ctx.lineCap = 'round';
+  for (let k = 0; k < 46; k++) {
+    const speed = 22 + (k % 7) * 4;
+    const x = ((k * 197.3 + t * speed) % (W + 120)) - 60;
+    const y = bankMid(x) + ((k * 0.618) % 1 - 0.5) * 48;
+    const len = 18 + (k % 5) * 9;
+    const a = 0.10 + 0.08 * Math.sin(t * 1.3 + k);
+    ctx.strokeStyle = `rgba(200,224,226,${a})`; ctx.lineWidth = 1.2 + (k % 3) * 0.5;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len, y + Math.sin(k) * 1.5); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawFood(f) {
+  const left = 1 - 0.32 * Math.min(1, deliveredAt[f] / 220);
+  const r = A.FOOD.r * 0.86 * left + 6;
+  const x = A.FOOD.x, y = A.FOOD.y;
+  ctx.save();
+  ctx.fillStyle = 'rgba(120,70,10,0.18)';
+  ctx.beginPath(); ctx.ellipse(x + 4, y + 5, r * 1.06, r * 0.92, 0.2, 0, TAU); ctx.fill();
+  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r * 1.05);
+  g.addColorStop(0, '#f6c860'); g.addColorStop(0.55, '#d8901c'); g.addColorStop(1, '#9a5a0c');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  for (let i = 0; i <= 24; i++) {
+    const a = i / 24 * TAU, rr = r * (1 + 0.06 * Math.sin(a * 3 + 1) + 0.04 * Math.sin(a * 5));
+    const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr * 0.9;
+    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  }
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,250,230,0.85)';
+  ctx.beginPath(); ctx.ellipse(x - r * 0.38, y - r * 0.42, r * 0.22, r * 0.12, -0.6, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,240,200,0.5)';
+  ctx.beginPath(); ctx.arc(x + r * 0.3, y + r * 0.35, r * 0.07, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+// ants: shadows, legs (tripod gait), bodies, then what they carry
+function drawAnts(st) {
+  const n = A.P.ants;
+  ctx.save();
+  ctx.fillStyle = 'rgba(70,48,24,0.16)';
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    if (!st.out[i]) continue;
+    const x = st.x[i] + 1.8, y = st.y[i] + 2.4, a = st.a[i];
+    ctx.moveTo(x + Math.cos(a) * 6, y + Math.sin(a) * 6);
+    ctx.ellipse(x, y, 6.2, 2.6, a, 0, TAU);
+  }
+  ctx.fill();
+
+  ctx.strokeStyle = '#21170f'; ctx.lineWidth = 0.75; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    if (!st.out[i]) continue;
+    const x = st.x[i], y = st.y[i], a = st.a[i], ca = Math.cos(a), sa = Math.sin(a);
+    const ph = st.gait[i];
+    for (let leg = 0; leg < 6; leg++) {
+      const side = leg < 3 ? -1 : 1, k = leg % 3;
+      const tripod = (k === 1 ? -1 : 1) * side;           // L1 R2 L3 against R1 L2 R3
+      const swing = Math.sin(ph) * 0.42 * tripod;
+      const base = [0.9, 0, -0.8][k] + swing;
+      const hx = 1.2 - k * 1.1;                            // hip along the thorax
+      const bx = x + ca * hx, by = y + sa * hx;
+      const ang = a + side * (Math.PI / 2 - base * 0.9);
+      const kx = bx + Math.cos(ang) * 3.4, ky = by + Math.sin(ang) * 3.4;
+      const ang2 = ang + side * -0.5 * (k === 0 ? -1 : 1) + (k === 2 ? -side * 0.5 : 0);
+      const fx = kx + Math.cos(ang2 - side * 0.35) * 3.6, fy = ky + Math.sin(ang2 - side * 0.35) * 3.6;
+      ctx.moveTo(bx, by); ctx.lineTo(kx, ky); ctx.lineTo(fx, fy);
+    }
+    // antennae, elbowed
+    for (const side of [-1, 1]) {
+      const hx = x + ca * 4.6, hy = y + sa * 4.6;
+      const e = a + side * 0.55 + Math.sin(ph * 0.5 + side) * 0.12;
+      const ex = hx + Math.cos(e) * 2.6, ey = hy + Math.sin(e) * 2.6;
+      const e2 = a + side * 0.15;
+      ctx.moveTo(hx, hy); ctx.lineTo(ex, ey); ctx.lineTo(ex + Math.cos(e2) * 3, ey + Math.sin(e2) * 3);
+    }
+  }
+  ctx.stroke();
+
+  ctx.fillStyle = '#1b130d';
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    if (!st.out[i]) continue;
+    const x = st.x[i], y = st.y[i], a = st.a[i], ca = Math.cos(a), sa = Math.sin(a);
+    const gx = x - ca * 3.6, gy = y - sa * 3.6;
+    ctx.moveTo(gx + ca * 3.4, gy + sa * 3.4); ctx.ellipse(gx, gy, 3.4, 2.5, a, 0, TAU);
+    ctx.moveTo(x + ca * 2.2, y + sa * 2.2); ctx.ellipse(x, y, 2.2, 1.25, a, 0, TAU);
+    const hx = x + ca * 3.5, hy = y + sa * 3.5;
+    ctx.moveTo(hx + 1.7, hy); ctx.arc(hx, hy, 1.7, 0, TAU);
+  }
+  ctx.fill();
+  // one hard highlight on each gaster
+  ctx.fillStyle = 'rgba(190,160,130,0.38)';
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    if (!st.out[i]) continue;
+    const a = st.a[i], ca = Math.cos(a), sa = Math.sin(a);
+    const gx = st.x[i] - ca * 4.4 - sa * 0.9, gy = st.y[i] - sa * 4.4 + ca * 0.9;
+    ctx.moveTo(gx + 1.2, gy); ctx.ellipse(gx, gy, 1.2, 0.6, a, 0, TAU);
+  }
+  ctx.fill();
+  // a bead of honey in the mandibles of every laden ant
+  ctx.fillStyle = '#e8a52a';
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    if (!st.out[i] || st.carry[i] !== 1) continue;
+    const a = st.a[i], fx = st.x[i] + Math.cos(a) * 6.4, fy = st.y[i] + Math.sin(a) * 6.4;
+    ctx.moveTo(fx + 2.1, fy); ctx.arc(fx, fy, 2.1, 0, TAU);
+  }
+  ctx.fill();
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- the paw
+// The forearm reaches in from the upper left; the paw's footprint matches the sim's blocked circle.
+const PAW_SHADOW = T_BLOCK - 2.4, PAW_DOWN = T_BLOCK;
+const PAW_DIR = 0.57;                                  // the arm's heading, toward the lower right
+const pawOutline = (() => {
+  // pad + four toes in paw-local space (x forward), with a fur-broken edge from seeded noise
+  const pts = [];
+  const N = 120;
+  for (let i = 0; i < N; i++) {
+    const a = i / N * TAU;
+    let r;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const body = 1 / Math.hypot(ca / 62, sa / 58);     // pad ellipse centred at x = -18
+    r = body;
+    // toes: four lobes across the front arc
+    if (ca > 0.15) {
+      const lobes = Math.pow(Math.abs(Math.cos(a * 4 - 0.15)), 3) * 16 * smooth((ca - 0.15) / 0.5);
+      r += lobes;
+    }
+    r += (noiseTab[(i * 53) & 65535] - 0.5) * 3.2;
+    pts.push([-18 + ca * r, sa * r]);
+  }
+  return pts;
+})();
+function pawPose(t) {
+  const u = smooth(seg(t, PAW_SHADOW, PAW_DOWN));
+  const lift = 1 - smooth(seg(t, PAW_DOWN - 0.8, PAW_DOWN));      // 0 = pressed down
+  const squash = t > PAW_DOWN ? Math.exp(-(t - PAW_DOWN) * 6) * Math.sin((t - PAW_DOWN) * 18) * 0.035 : 0;
+  const back = (1 - u) * 520;                                     // distance still to travel along the arm
+  const x = A.PAW.x - Math.cos(PAW_DIR) * back, y = A.PAW.y - Math.sin(PAW_DIR) * back;
+  const claws = smooth(seg(t, 46.0, 46.5)) * (1 - smooth(seg(t, 47.2, 47.8)));
+  return { on: t >= PAW_SHADOW, x, y, lift, squash, claws };
+}
+
+function armPath(len, wrist, shoulder) {
+  // a tapered forearm from the wrist (local x = -40) back to off-frame
+  ctx.beginPath();
+  ctx.moveTo(-40, -wrist);
+  ctx.bezierCurveTo(-200, -wrist - 6, -420, -shoulder + 10, -len, -shoulder);
+  ctx.lineTo(-len, shoulder);
+  ctx.bezierCurveTo(-420, shoulder - 6, -200, wrist + 8, -40, wrist);
+  ctx.closePath();
+}
+
+function drawPawShadow(t) {
+  const p = pawPose(t);
+  if (!p.on) return;
+  ctx.save();
+  const off = 10 + p.lift * 60, spread = 1 + p.lift * 0.4, dark = 0.2 + (1 - p.lift) * 0.14;
+  ctx.filter = `blur(${8 + p.lift * 16}px)`;
+  ctx.fillStyle = `rgba(40,26,14,${dark})`;
+  ctx.translate(p.x + off * 0.5, p.y + off);
+  ctx.rotate(PAW_DIR); ctx.scale(spread, spread);
+  ctx.beginPath(); ctx.ellipse(-10, 0, 76, 66, 0, 0, TAU); ctx.fill();
+  ctx.globalAlpha = 0.75;
+  armPath(900, 50, 80); ctx.fill();
+  ctx.restore();
+}
+
+function drawPaw(t) {
+  const p = pawPose(t);
+  if (!p.on) return;
+  const s = 1 + p.lift * 0.1 + p.squash;
+  ctx.save();
+  ctx.translate(p.x, p.y); ctx.rotate(PAW_DIR); ctx.scale(s, s * (1 - p.squash));
+  const fur = ctx.createLinearGradient(0, -90, 0, 90);
+  fur.addColorStop(0, '#1a1920'); fur.addColorStop(0.45, '#0b0b0f'); fur.addColorStop(1, '#121117');
+  ctx.fillStyle = fur;
+  armPath(900, 50, 80); ctx.fill();
+  ctx.beginPath();
+  pawOutline.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath(); ctx.fill();
+  // flat, hard highlight shapes and a cool rim on the upper side
+  ctx.fillStyle = 'rgba(128,132,160,0.22)';
+  ctx.beginPath(); ctx.moveTo(-34, -40); ctx.quadraticCurveTo(-2, -54, 26, -40); ctx.quadraticCurveTo(-4, -44, -34, -32); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-120, -50); ctx.bezierCurveTo(-260, -60, -420, -72, -700, -76); ctx.lineTo(-700, -66); ctx.bezierCurveTo(-420, -62, -260, -50, -120, -42); ctx.fill();
+  ctx.fillStyle = 'rgba(140,144,172,0.30)';
+  for (const [tx, ty] of [[46, -36], [54, -12], [54, 13], [45, 37]]) { ctx.beginPath(); ctx.ellipse(tx, ty - 6, 10, 3.4, -0.1, 0, TAU); ctx.fill(); }
+  // a cool rim light along the paw's edge, so black fur separates from dark water
+  ctx.save();
+  ctx.strokeStyle = 'rgba(150,156,190,0.38)'; ctx.lineWidth = 2;
+  // only the free front of the paw: behind x = -30 the outline is inside the forearm
+  ctx.beginPath();
+  let pen = false;
+  for (let k = 0; k <= pawOutline.length; k++) {
+    const [x, y] = pawOutline[k % pawOutline.length];
+    if (x < -30) { pen = false; continue; }
+    if (pen) ctx.lineTo(x, y); else { ctx.moveTo(x, y); pen = true; }
+  }
+  ctx.stroke();
+  ctx.restore();
+  // fur grain along the forearm
+  ctx.strokeStyle = 'rgba(120,124,150,0.07)'; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (let k = 0; k < 60; k++) {
+    const u = (k * 0.618034) % 1, v = ((k * 0.381966) % 1) * 2 - 1;
+    const x0 = -60 - u * 640, half = 50 + (80 - 50) * Math.min(1, u * 1.2);
+    ctx.moveTo(x0, v * half * 0.85); ctx.lineTo(x0 - 26 - (k % 4) * 6, v * half * 0.85 - 1.5);
+  }
+  ctx.stroke();
+  // toe creases
+  ctx.strokeStyle = 'rgba(96,98,120,0.7)'; ctx.lineWidth = 1.8; ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (const ty of [-24, 0, 25]) { ctx.moveTo(30, ty); ctx.quadraticCurveTo(46, ty + 1, 58, ty); }
+  ctx.stroke();
+  if (p.claws > 0.01) {
+    ctx.fillStyle = `rgba(238,234,226,${0.92 * p.claws})`;
+    for (const [tx, ty] of [[60, -38], [68, -12], [68, 13], [60, 38]]) {
+      const L = 19 * p.claws;
+      ctx.beginPath(); ctx.moveTo(tx - 2, ty - 2.5); ctx.quadraticCurveTo(tx + L * 0.7, ty - 2, tx + L, ty + 3.5);
+      ctx.quadraticCurveTo(tx + L * 0.5, ty + 1.5, tx - 2, ty + 2.5); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- type and the plate's numbers
+const SERIF = '"Iowan Old Style", "Palatino", Georgia, serif';
+const MONO = 'Menlo, "SF Mono", Consolas, monospace';
+const INK = '38,30,22';
+
+function label(text, x, y, { size = 18, font = SERIF, alpha = 1, align = 'left', italic = false, weight = '', color = INK } = {}) {
+  if (alpha <= 0.003) return;
+  ctx.save();
+  ctx.font = `${italic ? 'italic ' : ''}${weight} ${size}px ${font}`;
+  ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
+  ctx.lineWidth = 5; ctx.strokeStyle = `rgba(236,228,212,${0.8 * alpha})`; ctx.lineJoin = 'round';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = `rgba(${color},${alpha})`;
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+const fmtTime = (s) => `0:${String(Math.floor(s)).padStart(2, '0')}`;
+
+function drawHud(t, f) {
+  // the rule, then gone
+  const ra = win(t, -1, 7.6, 0.8, 1.2);       // already up on frame 0: the poster frame carries the rule
+  label('each ant has one rule', 450, 70, { size: 32, italic: true, alpha: ra, align: 'center' });
+  label('follow the scent  ·  leave a scent  ·  scent fades', 450, 104, { size: 21, alpha: ra * 0.9, align: 'center' });
+
+  // counters
+  const out = Math.min(A.P.ants, Math.max(0, f - A.P.emitStart) * A.P.emitPerStep);
+  const ca = smooth(seg(t, 7.2, 8.6));
+  label(`${out} ants · 0 maps`, 34, 50, { size: 19, font: MONO, alpha: ca * 0.88 });
+  label(`honey home ${String(deliveredAt[f]).padStart(3, '0')}`, 34, 78, { size: 19, font: MONO, alpha: ca * 0.88 });
+
+  // route lengths, once both bridges are in play
+  const sa = smooth(seg(t, 10.5, 12)) * (1 - smooth(seg(t, T_BLOCK - 2.4, T_BLOCK - 1.4)));
+  const la = smooth(seg(t, 10.5, 12)) * (0.55 + 0.45 * smooth(seg(t, T_BLOCK + 2, T_BLOCK + 3)));
+  label(`${Math.round(SHORT_W)} px`, A.SHORT.x - 18, A.bankTop(A.SHORT.x) - 30, { size: 17, font: MONO, alpha: sa * 0.85, align: 'right' });
+  label(`${Math.round(LONG_W)} px`, A.LONG.x - 30, A.bankTop(A.LONG.x) - 44, { size: 17, font: MONO, alpha: la * 0.85, align: 'right' });
+
+  // the moment the colony commits
+  const pa = win(t, 18.4, T_BLOCK - 1.4, 0.9, 0.9);
+  label('shortest route', 500, 600, { size: 24, italic: true, alpha: pa });
+  label('chosen by nobody', 500, 628, { size: 19, alpha: pa * 0.85 });
+  if (pa > 0.01) {
+    ctx.save(); ctx.strokeStyle = `rgba(${INK},${0.5 * pa})`; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(494, 586); ctx.lineTo(404, 528); ctx.stroke(); ctx.restore();
+  }
+
+  // the search after the paw, and how long it took
+  const firstLongT = FIRST_LONG / FPS;
+  if (t >= T_BLOCK + 0.8) {
+    const searching = t < firstLongT;
+    const dt = (searching ? t : firstLongT) - T_BLOCK;
+    const a = smooth(seg(t, T_BLOCK + 0.8, T_BLOCK + 1.6)) * (1 - smooth(seg(t, firstLongT + 5.5, firstLongT + 6.5)));
+    label(searching ? 'route lost' : 'new route', 866, 300, { size: 24, italic: true, alpha: a, align: 'right' });
+    label(searching ? `searching ${dt.toFixed(1)} s` : `found in ${dt.toFixed(1)} s`, 866, 328, { size: 19, font: MONO, alpha: a * 0.9, align: 'right' });
+  }
+
+  // the last line
+  const ea = smooth(seg(t, 44.75, 45.5));     // on the bar-15 bell
+  label('no ant knows the way.', 450, 306, { size: 36, italic: true, alpha: ea, align: 'center' });
+  label('the colony does.', 450, 344, { size: 26, alpha: ea * 0.9, align: 'center' });
+
+  drawChart(t, f);
+}
+
+// how many ants are on each bridge: the colony's choice, measured
+const CH = { x: 26, y: 716, w: 360, h: 158 };
+function drawChart(t, f) {
+  const a = smooth(seg(t, 9.6, 11));
+  if (a <= 0.003) return;
+  const { x, y, w, h } = CH;
+  const top = 34;
+  const px = (tt) => x + 16 + (w - 120) * tt / DURATION;
+  const py = (v) => y + h - 16 - (h - 16 - top - 8) * Math.min(1, v / 40);
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.fillStyle = 'rgba(241,234,220,0.86)';
+  ctx.strokeStyle = 'rgba(60,46,32,0.35)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = 'rgba(60,46,32,0.25)'; ctx.setLineDash([3, 4]);
+  ctx.beginPath(); ctx.moveTo(px(T_BLOCK), y + top); ctx.lineTo(px(T_BLOCK), y + h - 12); ctx.stroke(); ctx.setLineDash([]);
+  const series = (arr, color, upTo) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 2.6; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let k = 0; k <= upTo; k += 2) { const X = px(k / FPS), Y = py(arr[k]); k ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }
+    ctx.stroke();
+    return [px(upTo / FPS), py(arr[upTo])];
+  };
+  const leafEnd = series(LEAF_N, '#6f7d34', f);
+  const twigEnd = series(TWIG_N, '#c4502a', f);
+  ctx.restore();
+  label('ants on each bridge', x + 16, y + 25, { size: 16, font: MONO, alpha: a * 0.9 });
+  label(fmtTime(t), x + w - 14, y + 25, { size: 16, font: MONO, alpha: a * 0.6, align: 'right' });
+  // line-end labels, kept apart
+  let ty = twigEnd[1] + 5, ly = leafEnd[1] + 5;
+  if (Math.abs(ty - ly) < 18) { if (ty < ly) { ty -= (18 - (ly - ty)) / 2; ly = ty + 18; } else { ly -= (18 - (ty - ly)) / 2; ty = ly + 18; } }
+  label(t >= T_BLOCK ? 'twig: paw' : 'twig', twigEnd[0] + 8, ty, { size: 15, font: MONO, alpha: a * 0.9, color: '160,62,30' });
+  label('leaf', leafEnd[0] + 8, ly, { size: 15, font: MONO, alpha: a * 0.9, color: '86,98,40' });
+}
+
+// ---------------------------------------------------------------- the frame
+function renderFrame(t) {
+  t = Math.max(0, Math.min(DURATION, t));
+  const f = Math.min(LAST, Math.floor(t * FPS + 1e-6));
+  const st = stateAt(f);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+  ctx.drawImage(ground, 0, 0);
+  drawWater(t);
+  drawScent(st);
+  drawFood(f);
+  drawPawShadow(t);
+  drawAnts(st);
+  drawPaw(t);
+  drawHud(t, f);
+}
+
+window.__antPiece = { EVENTS, FIRST_FOOD, FIRST_LONG, SHORT_W, LONG_W, deliveredAt, BPM, DURATION };
+window.renderFrame = renderFrame;
+renderFrame(0);
+window.ready = true;
+
+// live preview in an ordinary browser; the capture harness drives renderFrame itself
+const t0 = performance.now();
+const loop = () => {
+  if (window.__clawedCapture) return;
+  renderFrame(((performance.now() - t0) / 1000) % DURATION);
+  requestAnimationFrame(loop);
+};
+requestAnimationFrame(loop);
+})();
+
+
+    // Wrap initAudio to expose variables to window after creation
+    if (typeof initAudio === 'function') {
+      const _originalInitAudio = initAudio;
+      initAudio = async function() {
+        await _originalInitAudio();
+        // Expose parts/loops to window (various naming conventions)
+        // Standard *Part naming
+        if (typeof bassPart !== 'undefined') window.bassPart = bassPart;
+        if (typeof leadPart !== 'undefined') window.leadPart = leadPart;
+        if (typeof drumPart !== 'undefined') window.drumPart = drumPart;
+        if (typeof arpPart !== 'undefined') window.arpPart = arpPart;
+        if (typeof padPart !== 'undefined') window.padPart = padPart;
+        if (typeof kickPart !== 'undefined') window.kickPart = kickPart;
+        if (typeof snarePart !== 'undefined') window.snarePart = snarePart;
+        if (typeof hihatPart !== 'undefined') window.hihatPart = hihatPart;
+        if (typeof chordPart !== 'undefined') window.chordPart = chordPart;
+        if (typeof melodyPart !== 'undefined') window.melodyPart = melodyPart;
+        if (typeof synthPart !== 'undefined') window.synthPart = synthPart;
+        // Standard *Loop naming
+        if (typeof bassLoop !== 'undefined') window.bassLoop = bassLoop;
+        if (typeof drumLoop !== 'undefined') window.drumLoop = drumLoop;
+        if (typeof arpLoop !== 'undefined') window.arpLoop = arpLoop;
+        if (typeof padLoop !== 'undefined') window.padLoop = padLoop;
+        if (typeof mainLoop !== 'undefined') window.mainLoop = mainLoop;
+        // loop* naming convention (e.g., loopKick, loopBass)
+        if (typeof loopKick !== 'undefined') window.loopKick = loopKick;
+        if (typeof loopSnare !== 'undefined') window.loopSnare = loopSnare;
+        if (typeof loopBass !== 'undefined') window.loopBass = loopBass;
+        if (typeof loopPad !== 'undefined') window.loopPad = loopPad;
+        if (typeof loopArp !== 'undefined') window.loopArp = loopArp;
+        if (typeof loopArpLow !== 'undefined') window.loopArpLow = loopArpLow;
+        if (typeof loopArpHigh !== 'undefined') window.loopArpHigh = loopArpHigh;
+        if (typeof loopHihat !== 'undefined') window.loopHihat = loopHihat;
+        if (typeof loopChord !== 'undefined') window.loopChord = loopChord;
+        if (typeof loopMelody !== 'undefined') window.loopMelody = loopMelody;
+        // Expose synths
+        if (typeof bassSynth !== 'undefined') window.bassSynth = bassSynth;
+        if (typeof leadSynth !== 'undefined') window.leadSynth = leadSynth;
+        if (typeof padSynth !== 'undefined') window.padSynth = padSynth;
+        if (typeof arpSynth !== 'undefined') window.arpSynth = arpSynth;
+        if (typeof arpLowSynth !== 'undefined') window.arpLowSynth = arpLowSynth;
+        if (typeof arpHighSynth !== 'undefined') window.arpHighSynth = arpHighSynth;
+        if (typeof kickSynth !== 'undefined') window.kickSynth = kickSynth;
+        if (typeof snareSynth !== 'undefined') window.snareSynth = snareSynth;
+        if (typeof drumSynth !== 'undefined') window.drumSynth = drumSynth;
+        if (typeof hihatSynth !== 'undefined') window.hihatSynth = hihatSynth;
+        // Volume controls and master effects (critical for audio capture)
+        if (typeof vols !== 'undefined') window.vols = vols;
+        if (typeof masterFilter !== 'undefined') window.masterFilter = masterFilter;
+        if (typeof masterReverb !== 'undefined') window.masterReverb = masterReverb;
+        if (typeof masterComp !== 'undefined') window.masterComp = masterComp;
+        if (typeof masterDelay !== 'undefined') window.masterDelay = masterDelay;
+      };
+    }
+  
+</script>
+
+    <script id="html-import-audio-capture">
+      // Store duration for offline render
+      window.audioDuration = 48;
+
+      // Create initToneJsEngine wrapper for offline audio capture
+      // This initializes audio and starts all parts for offline rendering
+      // Accepts optional offlineTransport for Tone.Offline compatibility
+      window.initToneJsEngine = async function(offlineTransport) {
+        // Initialize audio — creates instruments, parts, and schedules song structure
+        // Inside Tone.Offline, Tone.Transport resolves to the offline transport,
+        // so setupSongStructure() events are correctly placed on the offline transport
+        if (typeof initAudio === 'function') {
+          await initAudio();
+        }
+
+        // Stop all parts that may have been started in initAudio
+        const partVars = ['bassPart', 'leadPart', 'drumPart', 'arpPart', 'padPart', 'kickPart', 'snarePart', 'hihatPart', 'chordPart', 'melodyPart', 'synthPart'];
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+
+        // Now start all parts at a consistent offset
+        const startOffset = 0.05; // 50ms offset for safety
+        for (const varName of partVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+
+        // Also start any loops (both *Loop and loop* naming conventions)
+        const loopVars = [
+          'bassLoop', 'drumLoop', 'arpLoop', 'padLoop', 'mainLoop',
+          'loopKick', 'loopSnare', 'loopBass', 'loopPad', 'loopArp',
+          'loopArpLow', 'loopArpHigh', 'loopHihat', 'loopChord', 'loopMelody'
+        ];
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].stop === 'function') {
+            try {
+              window[varName].stop(0);
+            } catch (e) {
+              // Ignore stop errors
+            }
+          }
+        }
+        for (const varName of loopVars) {
+          if (window[varName] && typeof window[varName].start === 'function') {
+            try {
+              window[varName].start(startOffset);
+            } catch (e) {
+              console.log('Could not start ' + varName + ':', e.message);
+            }
+          }
+        }
+      };
+    </script>
+    <script id="auto-start-script">
+      window.addEventListener('load', async () => {
+        await new Promise(r => setTimeout(r, 500));
+        const startBtn = document.getElementById('startBtn') ||
+                        document.querySelector('.btn-start') ||
+                        document.querySelector('.btn-engage') ||
+                        document.querySelector('.cyber-btn') ||
+                        document.querySelector('button[onclick]') ||
+                        document.querySelector('button');
+        if (startBtn) {
+          console.log('🎵 Auto-starting audio...');
+          startBtn.click();
+          document.body.classList.add('auto-started');
+
+          // Wait for audio to actually start before signaling ready
+          // The click handler is async, so we need to wait for isPlaying to become true
+          await new Promise(resolve => {
+            const checkPlaying = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                resolve();
+              } else {
+                setTimeout(checkPlaying, 50);
+              }
+            };
+            // Start checking, but also set a max timeout of 3 seconds
+            const timeout = setTimeout(() => resolve(), 3000);
+            const check = () => {
+              if (typeof isPlaying !== 'undefined' && isPlaying) {
+                clearTimeout(timeout);
+                resolve();
+              } else {
+                setTimeout(check, 50);
+              }
+            };
+            check();
+          });
+        }
+        
+      });
+      // DURATION: 48
+    </script>
+  
+
+        <style>
+      #audio-controls {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
+      }
+      #audio-toggle {
+        background: rgba(0, 20, 40, 0.8);
+        border: 1px solid #66ffcc;
+        color: #66ffcc;
+        padding: 10px 20px;
+        font-family: monospace;
+        cursor: pointer;
+        font-size: 14px;
+        box-shadow: 0 0 10px rgba(102, 255, 204, 0.3);
+        transition: all 0.3s;
+      }
+      #audio-toggle:hover {
+        background: rgba(0, 30, 60, 0.9);
+        box-shadow: 0 0 15px rgba(102, 255, 204, 0.5);
+      }
+    </style>
+        <div id="audio-controls"><button id="audio-toggle">▶ Play</button></div>
+<script id="clawed-strudel-bootstrap" type="module">
+(async () => {
+  window.strudelState = 'loading';
+  window.strudelError = null;
+  try {
+    const CONFIG = JSON.parse("{\"code\":\"// BPM: 75\\n// DURATION: 48\\n// GROOVE: one bar per cycle (3.2 s), 15 bars, a sixteenth = 0.2 s = 6 frames of the film.\\n// Every pluck is a real delivery from the simulation: honey brought home, quantised to the sixteenth.\\n// The twig rings an octave above the leaf, so the switch of route is audible. The ticks are the lost\\n// ants: one per nine searchers smelling nothing, per bar. The paw lands on the bar-9 downbeat.\\n\\n// 1. the colony: one note per delivery, walking up the bar's chord\\n$: note(`\u003c[~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~]\\n  [~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~]\\n  [~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~]\\n  [~ ~ ~ ~ ~ ~ ~ ~ ~ ~ d5 e5 f#5 ~ ~ [a5,e6]]\\n  [~ e5 g5 ~ b5 d5 f#5 e6 g6 ~ ~ b6 ~ ~ ~ ~]\\n  [g5 ~ ~ ~ ~ ~ ~ ~ ~ b5 d5 f#5 ~ ~ g6 ~]\\n  [b5 ~ ~ ~ d5 ~ f#5 ~ a5 ~ b6 ~ ~ [d6,a6] ~ f#6]\\n  [[a5,e5] d5 e5 ~ [g5,d6] ~ a6 [d6,g6] e6 ~ g6 a5 [d5,g5] [e5,a6] g5 a6]\\n  [[bb5,f5] d5 f5 [bb6,f6] d6 f6 [bb5,f5] d5 [f5,d6] [bb6,f6] ~ ~ ~ ~ ~ ~]\\n  [~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~]\\n  [~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~]\\n  [~ ~ ~ ~ ~ a4 ~ c#4 ~ ~ ~ e4 ~ a5 c#5 e5]\\n  [d4 e4 ~ f#4 a4 ~ ~ [d5,f#5] [e5,a5] f#5 a5 [d4,f#4] [e4,a4] [f#4,d5] a4 d5]\\n  [b4 d4 [e4,a4] f#4 [a4,d5] ~ b5 d5 ~ ~ e5 f#5 a5 b4 d4 ~]\\n  [d4 e4 ~ f#4 [a4,d5] c#4 [d5,f#5] e5 f#5 a5 ~ ~ c#5 ~ ~ d4]>`)\\n  .s(\\\"triangle\\\").attack(0.008).decay(0.34).sustain(0).release(0.1).lpf(3200).gain(0.42).room(0.35).roomsize(2.5)\\n\\n// 2. the lost: soft footfall noise, one tick per nine ants that smell nothing\\n$: s(`\u003c[white white ~ white ~ white ~ white ~ ~ white ~ white ~ white ~]\\n  [white white white white ~ white white white white white white white white ~ white white]\\n  [white white white white white white white white ~ white white white white white white ~]\\n  [white white white ~ white white white white white white ~ white white white white white]\\n  [white white white white white ~ white white white white white white white white ~ white]\\n  [~ white white white white white white white white ~ white white white white white white]\\n  [white white white white ~ white white white white white white ~ white white white white]\\n  [white ~ white ~ white white ~ white ~ white ~ white white white white ~]\\n  [~ ~ white ~ white ~ white ~ white white ~ white ~ white ~ white]\\n  [white white white white white ~ white white white white white white ~ white white white]\\n  [~ white white white white white white ~ white white white white white white white white]\\n  [white white ~ white white white white white white white white ~ white white white white]\\n  [white white white white white white ~ white white white white white white ~ white white]\\n  [white ~ white ~ white white white white ~ white ~ white ~ white white white]\\n  [~ white white ~ white ~ white ~ white white white white ~ white ~ white]>`)\\n  .attack(0.002).decay(0.05).sustain(0).hpf(3400).lpf(9000).gain(0.17)\\n\\n// 3. the field: a pad that holds each bar's chord; the paw turns it to the flat six\\n$: note(\\\"\u003c[d3,a3,e4] [d3,a3,e4] [g2,d3,f#3,b3] [d3,a3,e4,f#4] [e3,b3,d4,f#4,g4] [g2,d3,f#3,b3] [b2,f#3,a3,d4] [a2,e3,g3,d4] [bb2,f3,bb3,d4] [g2,d3,bb3,a4] [c3,f3,bb3,d4] [a2,e3,a3,c#4] [d3,a3,e4,f#4] [b2,f#3,a3,d4,e4] [d3,a3,c#4,e4,f#4]>\\\")\\n  .s(\\\"sawtooth\\\").lpf(760).attack(0.5).release(1.4).gain(0.11).room(0.4).roomsize(3)\\n\\n// 4. the ground: roots on the downbeat, held\\n$: note(\\\"\u003c[d2@3 ~] ~ [g1@3 ~] [d2@3 ~] [e2@3 ~] [g1@3 ~] [b1@3 ~] [a1@3 ~] [bb1@3 ~] [g1@3 ~] [c2@3 ~] [a1@3 ~] [d2@3 ~] [b1@3 ~] [d2@3 ~]>\\\")\\n  .s(\\\"triangle\\\").lpf(420).attack(0.06).release(0.6).gain(0.24)\\n\\n// 5. moments: a bell for the first find (bar 3), the paw (bar 9), the new route (bar 12, 36.2 s),\\n// and a bell under the last line (bar 15)\\nconst bell = (p) => note(p).s(\\\"sine\\\").fm(0.9).fmh(3.5).attack(0.004).decay(1.8).sustain(0).gain(0.16).room(0.5).roomsize(3)\\nconst paw = stack(\\n  note(\\\"[bb0 ~ ~ ~]\\\").s(\\\"sine\\\").attack(0.004).decay(0.5).sustain(0).lpf(240).gain(0.38),\\n  s(\\\"[white ~ ~ ~]\\\").attack(0.003).decay(0.16).sustain(0).lpf(700).gain(0.12)\\n)\\n$: arrange([2, silence], [1, bell(\\\"[a5 ~ ~ ~]\\\")], [5, silence], [1, paw], [2, silence], [1, bell(\\\"[~ ~ ~ ~ ~ a5 ~ ~ ~ ~ ~ ~ ~ ~ ~ ~]\\\")], [2, silence], [1, bell(\\\"[d6 ~ ~ ~]\\\")])\\n\",\"bpm\":75,\"durationSec\":48,\"renderDurationSec\":48,\"cps\":0.3125,\"cycles\":15,\"cdn\":\"https://unpkg.com/@strudel/web@1.3.0/dist/index.mjs\",\"sampleRate\":44100,\"offlineMaxPolyphony\":1000000000,\"maxTimelineEvents\":6000}");
+    const S = await import(CONFIG.cdn);
+    window.StrudelLib = S;
+    window.strudelConfig = CONFIG;
+
+    // One shared promise: the start-up preload below and an early
+    // __renderStrudelOffline() call (captureStrudelRender only waits for the
+    // function to exist) must not both evaluate the program, or every $: voice
+    // is registered twice and the offline render plays each one doubled (+6 dB).
+    let initPromise = null;
+    function ensureInit() {
+      if (!initPromise) {
+        initPromise = (async () => {
+          await S.initStrudel({ autoplay: false });
+          await S.evaluate(CONFIG.code, false);
+          await buildTimeline();
+          console.log('🎵 strudel initialized (' + window.strudelTimeline.events.length + ' events)');
+        })().catch(error => {
+          initPromise = null; // a failed init may be retried, as before
+          throw error;
+        });
+      }
+      return initPromise;
+    }
+
+    function hapToEvent(hap) {
+      const value = typeof hap.value === 'object' && hap.value !== null ? hap.value : {};
+      return {
+        c: hap.whole ? hap.whole.begin.valueOf() : hap.part.begin.valueOf(),
+        d: typeof hap.duration === 'number' ? hap.duration : (hap.duration?.valueOf?.() ?? 0),
+        s: value.s != null ? String(value.s) : null,
+        n: value.n != null ? String(value.n) : null,
+        note: value.note != null ? String(value.note) : null,
+        gain: value.gain != null ? Number(value.gain) : 1
+      };
+    }
+
+    async function buildTimeline() {
+      const pattern = S.getPattern();
+      if (!pattern) throw new Error('no strudel pattern found after evaluation');
+      const queryCycles = Math.min(CONFIG.cycles, 128);
+      const haps = pattern.queryArc(0, queryCycles, { _cps: CONFIG.cps })
+        .filter(hap => hap.hasOnset && hap.hasOnset())
+        .sort((a, b) => (a.whole?.begin.valueOf() ?? 0) - (b.whole?.begin.valueOf() ?? 0));
+      window.strudelTimeline = {
+        bpm: CONFIG.bpm,
+        cps: CONFIG.cps,
+        cycles: CONFIG.cycles,
+        // Every queried hap, before the event cap below; null when the query stops
+        // short of the piece, so a sample that enters later is not reported missing.
+        sounds: queryCycles >= CONFIG.cycles
+          ? [...new Set(haps.map(hap => hap.value?.s).filter(sound => sound != null).map(String))]
+          : null,
+        events: haps.slice(0, CONFIG.maxTimelineEvents).map(hapToEvent)
+      };
+      document.dispatchEvent(new CustomEvent('strudel:timeline', { detail: window.strudelTimeline }));
+    }
+
+    // ---- public API for animation code ----
+    window.getStrudelEventsAt = function(tSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const cycle = tSeconds * tl.cps;
+      return tl.events.filter(ev => cycle >= ev.c && cycle < ev.c + Math.max(ev.d, 0.001));
+    };
+    window.getStrudelOnsetsBetween = function(fromSeconds, toSeconds) {
+      const tl = window.strudelTimeline;
+      if (!tl) return [];
+      const c0 = fromSeconds * tl.cps;
+      const c1 = toSeconds * tl.cps;
+      return tl.events.filter(ev => ev.c >= c0 && ev.c < c1);
+    };
+
+    // ---- live playback ----
+    let playStartedAt = null;
+    window.__playStrudel = async function() {
+      await ensureInit();
+      await S.evaluate(CONFIG.code, true);
+      if (!S.getPattern()) throw new Error('strudel playback produced no pattern');
+      const audioContext = typeof S.getAudioContext === 'function'
+        ? S.getAudioContext()
+        : S.audioContext;
+      if (audioContext && audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+      playStartedAt = performance.now();
+    };
+    window.__stopStrudel = function() {
+      try { S.hush(); } catch (err) {}
+      playStartedAt = null;
+    };
+    window.__strudelVizTime = function() {
+      if (playStartedAt == null) return null;
+      return (performance.now() - playStartedAt) / 1000;
+    };
+
+    // ---- offline rendering (video pipeline) ----
+    window.__renderStrudelOffline = async function() {
+      await ensureInit();
+      await S.renderPatternAudio(
+        S.getPattern(),
+        CONFIG.cps,
+        0,
+        CONFIG.cycles,
+        CONFIG.sampleRate,
+        CONFIG.offlineMaxPolyphony,
+        false,
+        'clawedcode-strudel'
+      );
+      return true;
+    };
+
+    // Audio must not paint generic debug graphics over authored visual art.
+    // Deliberately audio-reactive pieces can use getStrudelEventsAt() and
+    // getStrudelOnsetsBetween() inside their own visual language. Keep a no-op
+    // hook only for compatibility with older render callers.
+    window.__drawStrudelOverlay = function() {};
+
+    // wire the shared #audio-toggle button for live playback
+    const toggle = document.getElementById('audio-toggle');
+    function setTogglePlaying(playing) {
+      if (!toggle) return;
+      toggle.dataset.strudelPlaying = playing ? '1' : '0';
+      toggle.textContent = playing ? '■ Stop' : '▶ Play';
+      toggle.title = '';
+    }
+    if (toggle) {
+      toggle.addEventListener('click', async () => {
+        toggle.disabled = true;
+        try {
+          if (toggle.dataset.strudelPlaying === '1') {
+            window.__stopStrudel();
+            setTogglePlaying(false);
+          } else {
+            toggle.textContent = '⏳ Loading…';
+            await window.__playStrudel();
+            setTogglePlaying(true);
+          }
+        } catch (error) {
+          window.strudelError = error && error.message ? error.message : String(error);
+          window._errors = window._errors || [];
+          window._errors.push('strudel playback failed: ' + window.strudelError);
+          toggle.dataset.strudelPlaying = '0';
+          toggle.textContent = '⚠ Audio Error';
+          toggle.title = window.strudelError;
+          console.error('strudel playback failed:', window.strudelError);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    }
+
+    // GitHub Pages opens mind animations in an iframe with ?autoplay=true and
+    // sends stop-audio before closing or navigating. Mirror the Tone.js player
+    // contract while retaining the visible Play fallback when browser policy
+    // rejects programmatic playback.
+    window.addEventListener('message', event => {
+      if (!event.data || event.data.type !== 'stop-audio') return;
+      window.__stopStrudel();
+      setTogglePlaying(false);
+    });
+    window.addEventListener('pagehide', () => window.__stopStrudel());
+
+    // preload timeline without starting audio (also validates the program)
+    await ensureInit();
+    window.strudelState = 'ready';
+    if (toggle) {
+      toggle.disabled = false;
+      setTogglePlaying(false);
+    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('autoplay') === 'true') {
+      setTimeout(async () => {
+        if (toggle?.dataset.strudelPlaying === '1') return;
+        try {
+          await window.__playStrudel();
+          setTogglePlaying(true);
+        } catch (error) {
+          window.__stopStrudel();
+          setTogglePlaying(false);
+          if (toggle) toggle.title = 'Autoplay blocked — click to play';
+          console.warn('strudel autoplay blocked; waiting for user interaction');
+        }
+      }, 250);
+    }
+    window.ready = true;
+  } catch (error) {
+    window.strudelState = 'error';
+    window.strudelError = error && error.message ? error.message : String(error);
+    console.error('strudel init failed:', window.strudelError);
+    window._errors = window._errors || [];
+    window._errors.push('strudel init failed: ' + window.strudelError);
+    const toggle = document.getElementById('audio-toggle');
+    if (toggle) {
+      toggle.disabled = true;
+      toggle.dataset.strudelPlaying = '0';
+      toggle.textContent = '⚠ Audio Error';
+      toggle.title = window.strudelError;
+    }
+    // Define a throwing hook so the video pipeline fails fast with the real
+    // error instead of timing out waiting for a function that will never exist.
+    window.__renderStrudelOffline = async () => {
+      throw new Error('strudel bootstrap failed: ' + (error && error.message ? error.message : String(error)));
+    };
+    window.ready = true; // visuals still render even when audio fails
+  }
+})();
+</script>
+</body>
+</html>
